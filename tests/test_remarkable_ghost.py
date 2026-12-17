@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from remarkable_ghost import LARGEUR, cli, dialogue, mcp, tablette
+from remarkable_ghost import HAUTEUR, LARGEUR, cli, dialogue, ecoute, ecran, mcp, stylet, tablette
 from remarkable_ghost.alphabet import GLYPHES, annotations, texte
 from remarkable_ghost.page import ENTETE, TAILLE_ENTETE, ecrire_png, lire_traits
 from remarkable_ghost.stylet import images_trait
@@ -115,89 +115,95 @@ class GardeFou(unittest.TestCase):
         self.assertEqual(lire(lignes + [ferme.format("21", a)]), (True, None, 0, None))
 
 
-class TabletteSimulee:
-    """Page défilée de 1500 px : ce qui est tracé à l'écran arrive 1500 px plus bas."""
-    DY = 1500
+def ecrire(suivi, points, pression=900, heure=0.0):
+    for image in images_trait(points, pression=pression):
+        for k in range(7):
+            suivi.stylet(*struct.unpack_from("<HHi", image, k * 16 + 8), heure)
 
-    def __init__(self, traits, affichee=True):
-        self.traits, self.affichee, self.date = list(traits), affichee, 0
 
-    def envoyer(self, images):
-        if not self.affichee:
-            return
-        points, gomme = [], False
-        for i in images:
-            v = [struct.unpack_from("<HHi", i, k * 16 + 8) for k in range(7)]
-            gomme = v[0][1] == 321
-            if v[1][2]:
-                points.append((v[3][2] / 15725 * 1404 - 702, (1 - v[2][2] / 20966) * 1872 + self.DY))
-            elif points:
-                if gomme:
-                    self.traits = [(o, t) for o, t in self.traits if not any(
-                        abs(x - a) < 10 and abs(y - b) < 10 for x, y in t for a, b in points)]
-                else:
-                    self.traits.append((17, points))
-                points = []
-        self.date += 1
+def glisser(suivi, y0, y1):
+    for e in [(3, 47, 0), (3, 57, 5), (3, 53, 700), (3, 54, y0), (0, 0, 0), (3, 54, y1), (0, 0, 0), (3, 57, -1), (0, 0, 0)]:
+        suivi.doigt(*e)
+
+
+class EcouteDirecte(unittest.TestCase):
+    def test_suit_les_traits_et_ignore_les_notres(self):
+        s = ecoute.Suivi()
+        ecrire(s, [(100, 200), (150, 260)], heure=10)
+        ecrire(s, [(100, 900), (150, 900)], pression=stylet.PRESSION, heure=11)
+        self.assertAlmostEqual(s.bas, 260, delta=1)
+        self.assertFalse(s.message_fini(2, 11))
+        self.assertTrue(s.message_fini(2, 12))
+        s.nouveau = False
+        self.assertFalse(s.message_fini(2, 99))
+
+    def test_defilement(self):
+        s = ecoute.Suivi()
+        ecrire(s, [(100, 1500), (150, 1500)])
+        glisser(s, 900, 920)
+        self.assertIsNotNone(s.bas)
+        glisser(s, 1200, 300)
+        self.assertIsNone(s.bas)
+        ecrire(s, [(100, 700), (150, 700)])
+        self.assertAlmostEqual(s.bas, 700, delta=1)
+
+
+def page_avec(*bandes):
+    """Écran blanc, avec des bandes de texte [y0, y1[."""
+    g = bytearray(b"\xff") * (LARGEUR * HAUTEUR)
+    for y0, y1 in bandes:
+        g[y0 * LARGEUR:y1 * LARGEUR] = bytes(LARGEUR * (y1 - y0))
+    return bytes(g)
+
+
+class Ecran(unittest.TestCase):
+    def test_capture_et_adresse_retrouvee(self):
+        octets = LARGEUR * HAUTEUR * 4
+        entete = lambda n: struct.pack("<II", 0, n | 2)
+        petit = (entete(8192) + bytes(8184))
+        image = entete(octets + 4096) + b"\x01\x02\x03\x04" * (LARGEUR * HAUTEUR) + bytes(4088)
+        memoire = petit + image
+        with patch.object(ecran, "_adresse", None), \
+                patch.object(ecran, "executer", return_value=b"10000-20000 rw-s 0 /dev/fb0\n20000-2000000 rw-p 0\n"), \
+                patch.object(ecran, "_memoire", lambda a, n: memoire[a - 0x20000:a - 0x20000 + n]):
+            self.assertEqual(ecran.capturer(), b"\x02" * (LARGEUR * HAUTEUR))
+
+    def test_reduire_garde_les_traits_fins(self):
+        g = bytearray(b"\xff") * (LARGEUR * HAUTEUR)
+        g[LARGEUR + 3] = 0
+        petit, w, h = ecran.reduire(bytes(g))
+        self.assertEqual((len(petit), petit[1], petit[0]), (w * h, 0, 255))
 
 
 class Conversation(unittest.TestCase):
-    DOC = {"id": "d", "visibleName": "Test", "lastOpened": "1"}
+    def test_place_sous_le_message_sans_toucher_au_texte(self):
+        g = page_avec((300, 400), (500, 900))
+        lignes, y, corps, _ = dialogue.chercher_place(g, "Oui", bas=400)
+        self.assertEqual((lignes, corps), (["Oui"], 45))
+        self.assertGreater(y - corps, 900)
 
-    def simuler(self, sim):
-        for cible, nom, valeur in [
-                (tablette, "trouver", lambda c=None: self.DOC), (tablette, "exiger_affiche", lambda d: None),
-                (tablette, "affichage", lambda: tablette.Affichage(False)),
-                (tablette, "page_recente", lambda d: ("d/p.rm", sim.date, 99)), (tablette, "contenu", lambda c: b""),
-                (dialogue, "lire_traits", lambda b: (list(sim.traits), 0)), (dialogue, "envoyer", sim.envoyer),
-                (dialogue.time, "sleep", lambda s: None)]:
-            p = patch.object(cible, nom, valeur)
-            p.start()
-            self.addCleanup(p.stop)
+    def test_ecrit_plus_petit_ou_ailleurs_si_la_place_manque(self):
+        self.assertEqual(dialogue.chercher_place(page_avec((0, 1750)), "Oui", bas=1750)[2], 32)
+        self.assertLess(dialogue.chercher_place(page_avec((1000, 1872)), "Oui", bas=1800)[1], 1000)
+        self.assertIsNone(dialogue.chercher_place(page_avec((0, 1872)), "Oui"))
 
-    def test_ecrit_sous_le_dernier_trait_et_efface_les_reperes(self):
-        texte_utilisateur = (17, [(-500.0, 1700.0), (300.0, 1750.0)])
-        sim = TabletteSimulee([texte_utilisateur])
-        self.simuler(sim)
-        dialogue.Dialogue().repondre("Oui")
-        self.assertIn(texte_utilisateur, sim.traits)
-        reponse = [y for t in sim.traits if t != texte_utilisateur for _, y in t[1]]
-        self.assertGreater(min(reponse), 1750)
-        self.assertLess(max(reponse), 1900)
-
-    def test_ancien_repere_au_meme_endroit(self):
-        sim = TabletteSimulee([(17, [(0.0, 1600.0), (50.0, 1600.0)])])
-        self.simuler(sim)
-        sim.envoyer(dialogue.images_trait([dialogue.REPERES[0], (1387, 700)]))
-        dialogue.Dialogue().repondre("Oui")
-        self.assertFalse([t for _, t in sim.traits if t[0][0] > 600])
-
-    def test_manque_de_place(self):
-        sim = TabletteSimulee([(17, [(0.0, 3300.0), (50.0, 3300.0)])])
-        self.simuler(sim)
-        with self.assertRaisesRegex(tablette.ErreurTablette, "place"):
-            dialogue.Dialogue().repondre("Oui")
-        self.assertEqual(len(sim.traits), 1)
-
-    def test_page_non_affichee(self):
-        sim = TabletteSimulee([], affichee=False)
-        self.simuler(sim)
-        with patch.object(dialogue.time, "monotonic", side_effect=range(0, 10000, 5)), \
-                self.assertRaisesRegex(tablette.ErreurTablette, "repères"):
-            dialogue.Dialogue().repondre("Oui")
-
-    def test_attend_un_nouveau_message(self):
-        sim = TabletteSimulee([(17, [(0.0, 10.0), (5.0, 10.0)])])
-        self.simuler(sim)
-        d = dialogue.Dialogue()
-        self.assertIsNone(d.attendre(delai=0)[1])
-        sim.traits.append((17, [(0.0, 500.0), (50.0, 500.0)]))
-        sim.date += 1
-        self.assertTrue(d.attendre(delai=0)[1].startswith(b"\x89PNG"))
-        self.assertIsNone(d.attendre(delai=0)[1])
+    def test_repond_et_attend(self):
+        e = ecoute.Ecoute()
+        envoyes = []
+        with patch.object(e, "demarrer"), patch.object(tablette, "trouver", return_value={"id": "d", "visibleName": "T"}), \
+                patch.object(tablette, "exiger_affiche"), patch.object(ecran, "capturer", return_value=page_avec()), \
+                patch.object(tablette, "affichage", return_value=tablette.Affichage(False)), \
+                patch.object(dialogue, "envoyer", lambda images, delai: envoyes.extend(images)):
+            d = dialogue.Dialogue(e)
+            ecrire(e.suivi, [(200, 500), (240, 560)])
+            self.assertTrue(d.attendre(0, 0).startswith(b"\x89PNG"))
+            self.assertIsNone(d.attendre(0, 0))
+            self.assertEqual(d.repondre("Oui"), ("T", True))
+            self.assertGreater(e.suivi.bas, 600)
+            self.assertTrue(envoyes)
 
     def test_coupe_les_lignes(self):
-        lignes = dialogue.couper("un mot " * 30 + "\nfin")
+        lignes = dialogue.couper("un mot " * 30 + "\nfin", 45)
         self.assertGreater(len(lignes), 2)
         self.assertEqual(lignes[-1], "fin")
 

@@ -1,179 +1,118 @@
-"""Conversation sur la page affichée : attendre un message, répondre en dessous.
+"""Conversation à l'écran : attendre un message, répondre dans une zone vide.
 
-La tablette n'indique ni son défilement, ni sûrement la page affichée. Avant d'écrire, on
-trace donc deux petits repères dans la marge, on relit la page pour voir où ils
-sont arrivés, puis on les efface.
+Le stylet est écouté en direct pour savoir quand l'utilisateur a fini d'écrire ; une capture
+montre alors l'écran tel qu'il est, texte imprimé compris.
 """
 import time
-from collections import Counter
 
-from . import HAUTEUR, LARGEUR, tablette
+from . import HAUTEUR, LARGEUR, ecran, tablette
 from .alphabet import largeur, texte
-from .page import GOMMES, lire_traits, png
+from .ecoute import Ecoute
+from .page import png_gris
 from .stylet import envoyer, images_trait, survol
 
-REPERES = [(1385, 700), (1385, 1200)]       # marge droite, loin des boutons de la tablette
-GAUCHE, DROITE, HAUT, BAS = 240, 1340, 150, 1830
-CORPS, INTERLIGNE, ECART = 45, 95, 110      # pixels d'écran
+GAUCHE, DROITE, HAUT, BAS = 180, 1340, 60, 1845
+TAILLES = [(45, 95), (32, 64)]              # (hauteur des majuscules, interligne), en pixels
+MARGE = 22                                  # vide exigé autour du texte
+NOIR = 60                                   # en dessous : encre ou texte ; le quadrillage est plus clair
+PAS, DELAI = 5, 0.002                       # vitesse d'écriture
 
 
 class Dialogue:
-    def __init__(self):
-        self.vues = {}                      # document -> (chemin de page, traits déjà vus)
+    def __init__(self, ecoute=None):
+        self.ecoute = ecoute or Ecoute()
 
-    # --- Lecture ---
+    def lire(self):
+        """Renvoie (nom du document ouvert, image PNG de l'écran)."""
+        self.ecoute.demarrer()
+        return self._nom(), png_gris(*ecran.reduire(ecran.capturer()))
 
     @staticmethod
-    def _traits(chemin):
-        return lire_traits(tablette.contenu(chemin))[0] if chemin else []
+    def _nom():
+        etat = tablette.affichage()
+        return tablette.trouver()["visibleName"] if etat.ident or not etat.connu else None
 
-    def _retenir(self, doc, chemin):
-        """Lit la page et la note comme vue."""
-        recente = tablette.page_recente(doc)[:2]
-        traits = self._traits(chemin)
-        self.vues[doc["id"]] = (chemin, traits, recente)
-        return traits
-
-    def lire(self, carnet=None):
-        """Renvoie (nom du carnet, image PNG) de la page affichée."""
-        doc = tablette.trouver(carnet)
-        return doc["visibleName"], png(self._retenir(doc, tablette.page_affichee(doc)))[0]
-
-    def attendre(self, carnet=None, delai=120, silence=5):
-        """Attend de nouveaux traits, puis `silence` secondes sans changement.
-
-        Sans nom de carnet, suit celui qui est à l'écran, même s'il change pendant l'attente.
-        Renvoie (nom, image recadrée sur la nouveauté), ou (nom, None) si rien n'arrive.
-        """
+    def attendre(self, delai=120, silence=2.5):
+        """Attend que l'utilisateur écrive puis s'arrête ; renvoie l'image de l'écran, ou None."""
         fin = time.monotonic() + delai
-        doc = tablette.trouver(carnet)
         while True:
-            if doc["id"] not in self.vues:
-                self._retenir(doc, tablette.page_affichee(doc))
-            page_vue, deja, recente = self.vues[doc["id"]]
-            chemin, date, age = tablette.page_recente(doc)
-            if (chemin, date) != recente and age >= silence:
-                avant = deja if chemin == page_vue else []
-                traits = self._retenir(doc, chemin)
-                ys = [y for o, t in nouveaux_traits(avant, traits) if o not in GOMMES for _, y in t]
-                if ys:
-                    return doc["visibleName"], png(traits, cadre=(min(ys) - 250, max(ys) + 60))[0]
+            self.ecoute.demarrer()
+            with self.ecoute.verrou:
+                fini = self.ecoute.suivi.message_fini(silence, time.monotonic())
+                if fini:
+                    self.ecoute.suivi.nouveau = False
+            if fini:
+                etat = tablette.affichage()
+                if not etat.connu or etat.ident:        # sinon : appuis dans la liste des documents
+                    return png_gris(*ecran.reduire(ecran.capturer()))
             if time.monotonic() >= fin:
-                return doc["visibleName"], None
-            time.sleep(1.5)
-            if carnet is None:
-                doc = tablette.trouver()
-
-    # --- Écriture ---
+                return None
+            time.sleep(0.2)
 
     def repondre(self, message, carnet=None):
-        """Écrit `message` sous le dernier trait de la page affichée ; renvoie (nom, image)."""
-        lignes = couper(message)
-        for ligne in lignes:                # refuse un caractère inconnu avant de toucher à la page
-            texte(ligne, 0, 0, CORPS)
+        """Écrit `message` dans une zone vide, de préférence sous le dernier message.
+
+        Renvoie (nom du document, traits sous le dernier message ou non).
+        """
+        couper(message, TAILLES[0][0])      # refuse un caractère inconnu avant de toucher à la page
+        self.ecoute.demarrer()
         doc = tablette.trouver(carnet)
         tablette.exiger_affiche(doc)
-        chemin, traits, echelle, dx, dy = self._reperer(doc)
-        try:
-            bas = max((y for _, t in traits for _, y in t), default=None)
-            y = HAUT if bas is None else max(HAUT, (bas - dy) / echelle + ECART)
-            if y + (len(lignes) - 1) * INTERLIGNE > BAS:
-                raise tablette.ErreurTablette(
-                    f"pas assez de place à l'écran pour {len(lignes)} ligne(s) sous le dernier texte : "
-                    "demander de faire défiler la page vers le bas, ou raccourcir le message")
-        finally:
-            self._effacer_reperes(traits, echelle, dx, dy)
-        sortie = [t for i, ligne in enumerate(lignes)
-                  for t in texte(ligne, GAUCHE, y + i * INTERLIGNE, CORPS)]
-        _, avant, _ = tablette.page_recente(doc)
-        envoyer(survol(*sortie[0][0]) + [    # on vient de gommer : annoncer le stylet
-            i for t in sortie for i in images_trait(t)])
-        self._attendre_enregistrement(doc, (chemin, avant), stable=3)
-        traits = self._retenir(doc, chemin)
-        haut = y * echelle + dy
-        return doc["visibleName"], png(traits, cadre=(haut - 300, haut + len(lignes) * INTERLIGNE + 60))[0]
+        self._attendre_stylet_leve()
+        with self.ecoute.verrou:
+            bas = self.ecoute.suivi.bas
+        place = chercher_place(ecran.capturer(), message, bas)
+        if place is None:
+            raise tablette.ErreurTablette(
+                "pas assez de place vide à l'écran : raccourcir le message, ou demander à l'utilisateur "
+                "d'aller sur une page plus vide. Rien n'a été écrit")
+        lignes, y, corps, interligne = place
+        sortie = [t for i, ligne in enumerate(lignes) for t in texte(ligne, GAUCHE, y + i * interligne, corps)]
+        envoyer(survol(*sortie[0][0]) + [i for t in sortie for i in images_trait(t, PAS)], DELAI)
+        with self.ecoute.verrou:
+            self.ecoute.suivi.bas = y + (len(lignes) - 1) * interligne + corps * 0.3
+        return doc["visibleName"], bas is None or y > bas
 
-    def _reperer(self, doc):
-        """Renvoie (page affichée, ses traits sans les repères, échelle, dx, dy).
-
-        Position dans la page = position à l'écran × échelle + (dx, dy).
-        """
-        chemin0, avant, _ = tablette.page_recente(doc)
-        traits0 = self._traits(chemin0)
-        envoyer([i for x, y in REPERES for i in images_trait([(x, y), (x + 2, y)])])
-        limite = time.monotonic() + 45
-        while time.monotonic() < limite:
-            time.sleep(1)
-            chemin, date, _ = tablette.page_recente(doc)
-            if (chemin, date) == (chemin0, avant):
-                continue
-            avant = date
-            traits = self._traits(chemin)
-            trouve = chercher_reperes(nouveaux_traits(traits0 if chemin == chemin0 else [], traits))
-            if trouve:
-                a, b, echelle, dx, dy = trouve
-                return chemin, [t for t in traits if t not in (a, b) and t[0] not in GOMMES], echelle, dx, dy
-        raise tablette.ErreurTablette(
-            "repères introuvables : la page du carnet n'est sans doute pas affichée. Rien n'a été écrit, "
-            "mais deux points ont pu être tracés ou touchés dans la marge droite de l'écran")
-
-    @staticmethod
-    def _effacer_reperes(traits, echelle, dx, dy):
-        """Gomme les repères, sauf si un autre trait passe tout près."""
-        for x, y in REPERES:
-            px, py = x * echelle + dx, y * echelle + dy
-            if not any(abs(qx - px) < 40 and abs(qy - py) < 40 for _, t in traits for qx, qy in t):
-                envoyer(images_trait([(x - 8, y), (x + 10, y)], gomme=True))
-
-    @staticmethod
-    def _attendre_enregistrement(doc, avant, stable, limite=45):
+    def _attendre_stylet_leve(self, limite=15):
         fin = time.monotonic() + limite
         while time.monotonic() < fin:
-            time.sleep(1)
-            chemin, date, age = tablette.page_recente(doc)
-            if (chemin, date) != avant and age >= stable:
-                return
+            with self.ecoute.verrou:
+                if not self.ecoute.suivi.proche:
+                    return
+            time.sleep(0.2)
+        raise tablette.ErreurTablette("le stylet est toujours près de l'écran : demander de le lever")
 
 
-def nouveaux_traits(avant, apres):
-    """Traits ajoutés ; un doublon exact d'un trait déjà là compte comme nouveau."""
-    connus = Counter((o, tuple(t)) for o, t in avant)
-    nouveaux = []
-    for o, t in apres:
-        if connus[o, tuple(t)]:
-            connus[o, tuple(t)] -= 1
-        else:
-            nouveaux.append((o, t))
-    return nouveaux
+def chercher_place(gris, message, bas=None):
+    """(lignes, ligne de base de la première, hauteur, interligne), ou None si rien ne convient.
 
-
-def chercher_reperes(traits):
-    """Cherche deux traits minuscules, l'un sous l'autre ; les plus récents d'abord."""
-    def petit(t):
-        xs, ys = zip(*t[1])
-        return max(xs) - min(xs) < 12 and max(ys) - min(ys) < 12
-
-    candidats = [t for t in traits if t[0] not in GOMMES and t[1] and petit(t)]
-    (x0, y0), (_, y1) = REPERES
-    for a, b in reversed(list(zip(candidats, candidats[1:]))):
-        (ax, ay), (bx, by) = a[1][0], b[1][0]
-        echelle = (by - ay) / (y1 - y0)
-        if abs(bx - ax) < 8 and 0.2 < echelle < 5:
-            return a, b, echelle, ax - x0 * echelle, ay - y0 * echelle
+    Sous le dernier message d'abord, quitte à écrire plus petit ; sinon la première zone vide.
+    """
+    for depart in ([bas] if bas is not None else []) + [HAUT]:
+        for corps, interligne in TAILLES:
+            lignes = couper(message, corps)
+            x1 = min(LARGEUR, int(GAUCHE + max(largeur(ligne, corps) for ligne in lignes)) + MARGE)
+            hauteur = int(corps + (len(lignes) - 1) * interligne + corps * 0.3) + 2 * MARGE
+            vides = 0
+            for y in range(max(0, int(depart)), min(BAS, HAUTEUR)):
+                occupe = min(gris[y * LARGEUR + GAUCHE - MARGE:y * LARGEUR + x1]) < NOIR
+                vides = 0 if occupe else vides + 1
+                if vides == hauteur:
+                    return lignes, y - hauteur + 1 + MARGE + corps, corps, interligne
     return None
 
 
-def couper(message):
+def couper(message, corps):
     """Découpe en lignes qui tiennent dans la largeur de l'écran."""
     lignes = []
     for paragraphe in message.strip().splitlines():
         ligne = ""
         for mot in paragraphe.split():
             essai = f"{ligne} {mot}".strip()
-            if ligne and largeur(essai, CORPS) > DROITE - GAUCHE:
+            if ligne and largeur(essai, corps) > DROITE - GAUCHE:
                 lignes.append(ligne)
                 essai = mot
-            if largeur(essai, CORPS) > DROITE - GAUCHE:
+            if largeur(essai, corps) > DROITE - GAUCHE:
                 raise ValueError(f"mot trop long pour une ligne : {mot}")
             ligne = essai
         if ligne:

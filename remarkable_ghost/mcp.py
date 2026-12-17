@@ -10,31 +10,34 @@ from .tablette import ErreurTablette
 
 VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 INSTRUCTIONS = """Ces outils permettent de discuter avec l'utilisateur sur sa reMarkable 2.
-Boucle : attendre_message, lire l'image, repondre, puis attendre_message de nouveau.
-Réponses courtes : l'écran contient une quinzaine de lignes d'environ 35 caractères. Les explications
-longues vont dans la conversation. N'écris que si l'utilisateur a demandé à discuter sur la tablette.
-Si un outil signale un manque de place, demande-lui de faire défiler la page."""
+Boucle : repondre avec `attendre` = 300, qui écrit puis renvoie l'image du message suivant ; lis-la et
+rappelle aussitôt repondre. attendre_message sert au premier message, ou si rien n'est arrivé.
+L'utilisateur attend devant sa tablette : réponds vite, sans commenter entre deux appels.
+Les images montrent l'écran réel, texte imprimé compris : sers-t'en pour parler du passage affiché.
+Réponses très courtes, une à trois lignes d'environ 40 caractères, surtout dans un livre où la place manque.
+Les explications longues vont dans la conversation. N'écris que si l'utilisateur a demandé à discuter
+sur la tablette."""
 
-CARNET = {"type": "string", "description": "Nom exact du carnet. À omettre en général : par défaut, celui qui est ouvert à l'écran."}
+CARNET = {"type": "string", "description": "Nom exact du document attendu : refuse d'écrire si un autre est ouvert. Facultatif."}
 OUTILS = [
     {"name": "lire_page", "annotations": {"readOnlyHint": True},
-     "description": "Renvoie l'image entière de la page ouverte sur la tablette.",
-     "inputSchema": {"type": "object", "properties": {"carnet": CARNET}}},
+     "description": "Renvoie l'image de l'écran de la tablette, texte imprimé compris.",
+     "inputSchema": {"type": "object", "properties": {}}},
     {"name": "attendre_message", "annotations": {"readOnlyHint": True},
-     "description": "Attend que l'utilisateur écrive puis s'arrête, et renvoie l'image de ce qui est nouveau "
-                    "(avec un peu de contexte au-dessus). Si rien n'arrive, le dit : on peut rappeler l'outil.",
+     "description": "Attend que l'utilisateur écrive puis s'arrête, et renvoie l'image de l'écran. Si rien n'arrive, le dit : on peut rappeler l'outil.",
      "inputSchema": {"type": "object", "properties": {
-         "carnet": CARNET,
          "delai": {"type": "integer", "minimum": 5, "maximum": 600, "default": 120,
                    "description": "Attente maximale, en secondes."},
-         "silence": {"type": "integer", "minimum": 2, "maximum": 60, "default": 5,
+         "silence": {"type": "number", "minimum": 1, "maximum": 60, "default": 2.5,
                      "description": "Secondes sans changement avant de considérer le message terminé."}}}},
     {"name": "repondre", "annotations": {"readOnlyHint": False, "destructiveHint": False},
-     "description": "Écrit un texte court au stylet, sous le dernier trait de la page affichée. Le carnet doit "
-                    "être ouvert à l'écran, stylet levé. Prend environ 30 secondes et renvoie l'image du résultat. "
+     "description": "Écrit un texte court au stylet dans une zone vide de l'écran, si possible sous le dernier "
+                    "message. Le document doit être ouvert, stylet levé. Avec `attendre`, renvoie ensuite l'image du message suivant. "
                     "Caractères : lettres, accents français, chiffres, ponctuation simple et + - = ≡ ≠ × · / ² ³ → ✓.",
      "inputSchema": {"type": "object", "required": ["message"], "properties": {
          "message": {"type": "string", "description": "Texte ; les retours à la ligne sont conservés."},
+         "attendre": {"type": "integer", "minimum": 0, "maximum": 600, "default": 0,
+                      "description": "Après l'écriture, secondes d'attente du message suivant. 300 pour discuter."},
          "carnet": CARNET}}},
 ]
 
@@ -54,15 +57,17 @@ class Serveur:
     def appeler(self, nom, args):
         d = self.dialogue
         if nom == "lire_page":
-            carnet, image = d.lire(args.get("carnet"))
-            return f"Page de « {carnet} ».", image
-        if nom == "attendre_message":
-            carnet, image = d.attendre(args.get("carnet"), min(int(args.get("delai", 120)), 600),
-                                       int(args.get("silence", 5)))
-            return (f"Nouveau message dans « {carnet} »." if image else
-                    f"Rien de nouveau dans « {carnet} » pour l'instant."), image
-        carnet, image = d.repondre(args["message"], args.get("carnet"))
-        return f"Réponse écrite dans « {carnet} ». Vérifie sur l'image qu'elle est bien placée.", image
+            nom, image = d.lire()
+            return (f"Écran : « {nom} »." if nom else "Écran : aucun document ouvert."), image
+        debut, attente = "", args.get("delai", 120)
+        if nom == "repondre":
+            nom, dessous = d.repondre(args["message"], args.get("carnet"))
+            debut = f"Réponse écrite dans « {nom} »" + (". " if dessous else ", au-dessus faute de place en dessous. ")
+            attente = args.get("attendre", 0)
+            if not attente:
+                return debut, None
+        image = d.attendre(min(int(attente), 600), float(args.get("silence", 2.5)))
+        return debut + ("Nouveau message :" if image else "Rien de nouveau pour l'instant."), image
 
     def outil(self, ident, params):
         try:

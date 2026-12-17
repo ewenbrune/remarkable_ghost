@@ -1,0 +1,117 @@
+"""Écoute du stylet et des doigts en direct, sans attendre que la tablette enregistre la page."""
+import struct
+import subprocess
+import threading
+import time
+
+from . import HAUTEUR
+from .stylet import CAPTEUR_X, EV_ABS, EV_KEY, EV_SYN, PERIPHERIQUE, PRESSION
+from .tablette import ErreurTablette, commande_ssh
+
+DOIGTS = "/dev/input/event2"
+GLISSEMENT = 60         # au-delà, un doigt a sans doute fait défiler ou tourné la page
+
+
+class Suivi:
+    """Sait si l'utilisateur a écrit, quand il s'est arrêté et jusqu'où va son texte à l'écran.
+
+    Nos propres traits se reconnaissent à leur pression constante et sont ignorés.
+    """
+
+    def __init__(self):
+        self.nouveau = False        # des traits n'ont pas encore été lus
+        self.bas = None             # bas du texte à l'écran ; None si la page a pu bouger
+        self.proche = self.gomme = self.contact = False
+        self.dernier = 0.0
+        self._y = self._pression = 0
+        self._trait, self._pressions = [], set()
+        self._case, self._positions, self._departs = 0, {}, {}
+
+    def stylet(self, genre, code, valeur, heure):
+        if genre == EV_KEY and code in (320, 321):
+            self.proche = bool(valeur)
+            if valeur:
+                self.gomme = code == 321
+        elif genre == EV_KEY and code == 330:
+            self.contact = bool(valeur)
+        elif genre == EV_ABS and code == 0:
+            self._y = (1 - valeur / CAPTEUR_X) * HAUTEUR
+        elif genre == EV_ABS and code == 24:
+            self._pression = valeur
+        elif genre == EV_SYN and self.contact:
+            self._trait.append(self._y)
+            self._pressions.add(self._pression)
+        elif genre == EV_SYN and self._trait:
+            trait, pressions = self._trait, self._pressions
+            self._trait, self._pressions = [], set()
+            if pressions != {PRESSION}:
+                self.dernier = heure
+                if not self.gomme:
+                    self.nouveau = True
+                    self.bas = max([self.bas or 0] + trait)
+
+    def doigt(self, genre, code, valeur):
+        if genre != EV_ABS:
+            if genre == EV_SYN:
+                for case, depart in self._departs.items():
+                    if depart is None:
+                        self._departs[case] = tuple(self._positions.get(case, (0, 0)))
+            return
+        if code == 47:
+            self._case = valeur
+        elif code == 57 and valeur >= 0:
+            if not self.proche:                 # sinon c'est la paume de la main qui écrit
+                self._departs[self._case] = None
+        elif code == 57:
+            depart = self._departs.pop(self._case, None)
+            arrivee = self._positions.get(self._case, (0, 0))
+            if depart and max(abs(a - b) for a, b in zip(depart, arrivee)) > GLISSEMENT:
+                self.bas = None
+        elif code in (53, 54):
+            self._positions.setdefault(self._case, [0, 0])[code - 53] = valeur
+
+    def message_fini(self, silence, heure):
+        if not self.nouveau or self.contact:
+            return False
+        calme = heure - self.dernier
+        return calme >= silence * 2 or (calme >= silence and not self.proche)
+
+
+class Ecoute:
+    """Deux flux SSH permanents, relus par des fils d'exécution."""
+
+    def __init__(self):
+        self.suivi, self.verrou, self.flux = Suivi(), threading.Lock(), []
+
+    def demarrer(self):
+        if self.flux and all(p.poll() is None for p in self.flux):
+            return
+        self.arreter()
+        with self.verrou:
+            self.suivi = Suivi()
+        for peripherique, traiter in ((PERIPHERIQUE, self._stylet), (DOIGTS, self._doigt)):
+            p = subprocess.Popen(commande_ssh() + [f"echo pret; exec cat {peripherique}"], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            self.flux.append(p)
+            if p.stdout.readline() != b"pret\n":
+                self.arreter()
+                raise ErreurTablette("tablette injoignable : est-elle branchée en USB et allumée ?")
+            threading.Thread(target=self._lire, args=(p, traiter, self.suivi), daemon=True).start()
+
+    def arreter(self):
+        for p in self.flux:
+            p.terminate()
+        self.flux = []
+
+    def _lire(self, p, traiter, suivi):
+        while len(bloc := p.stdout.read(16)) == 16:
+            with self.verrou:
+                traiter(suivi, *struct.unpack_from("<HHi", bloc, 8))
+
+    @staticmethod
+    def _stylet(suivi, genre, code, valeur):
+        suivi.stylet(genre, code, valeur, time.monotonic())
+
+    @staticmethod
+    def _doigt(suivi, genre, code, valeur):
+        suivi.doigt(genre, code, valeur)

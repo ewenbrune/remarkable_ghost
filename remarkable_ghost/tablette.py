@@ -15,6 +15,9 @@ class ErreurTablette(Exception):
 def commande_ssh() -> list[str]:
     """Commande SSH, réglable par REMARKABLE_CLE et REMARKABLE_HOTE."""
     return ["ssh", "-i", os.environ.get("REMARKABLE_CLE", "~/.ssh/remarkable_zk"),
+            # Connexion partagée : 50 ms par commande au lieu de 330.
+            "-o", "ControlMaster=auto", "-o", "ControlPath=~/.ssh/ghost-%C", "-o", "ControlPersist=120",
+            "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
             "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=8",
             os.environ.get("REMARKABLE_HOTE", "root@10.11.99.1")]
 
@@ -96,20 +99,6 @@ def page_recente(doc: dict) -> tuple[str, int, int]:
 
 def contenu(chemin: str) -> bytes:
     return executer(f"cat {BASE}/{chemin}")
-
-
-def page_affichee(doc: dict) -> str:
-    """Meilleure estimation de la page à l'écran ; "" si elle est vierge.
-
-    La dernière page modifiée, sauf si le carnet a été rouvert depuis : alors celle montrée à
-    l'ouverture. Une page tournée sans y écrire n'est pas détectée.
-    """
-    chemin, date, _ = page_recente(doc)
-    a = affichage()
-    if a.ident != doc["id"] or a.page is None or date >= a.depuis:
-        return chemin
-    page = f"{doc['id']}/{a.page}.rm"
-    return page if executer(f"[ -f {BASE}/{page} ] && echo oui || true").strip() else ""
 
 
 def exiger_affiche(doc: dict) -> None:

@@ -82,18 +82,26 @@ def lire_traits(b: bytes) -> tuple[list[tuple[int, list]], int]:
     return traits, illisibles
 
 
-def png(traits, echelle: float = 0.6, epaisseur: float = 3.5, cadre=None) -> tuple[bytes, int, int]:
+def png_gris(image: bytes, w: int, h: int) -> bytes:
+    """Encode une image en niveaux de gris, un octet par pixel."""
+    def bloc(nom: bytes, d: bytes) -> bytes:
+        return struct.pack(">I", len(d)) + nom + d + struct.pack(">I", zlib.crc32(nom + d))
+
+    lignes = b"".join(b"\0" + image[y * w:(y + 1) * w] for y in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + bloc(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0))
+            + bloc(b"IDAT", zlib.compress(lignes)) + bloc(b"IEND", b""))
+
+
+def png(traits, echelle: float = 0.6, epaisseur: float = 3.5) -> tuple[bytes, int, int]:
     """Dessine les traits : (image PNG, largeur, hauteur).
 
-    L'image s'agrandit si la page dépasse l'écran. `cadre` = (y haut, y bas) n'en garde qu'une bande.
+    L'image s'agrandit si la page dépasse l'écran.
     """
     points = [p for _, t in traits for p in t]
     x0 = min([-LARGEUR / 2] + [p[0] for p in points])
     x1 = max([LARGEUR / 2] + [p[0] for p in points])
     y0 = min([0.0] + [p[1] for p in points])
     y1 = max([float(HAUTEUR)] + [p[1] for p in points])
-    if cadre:
-        y0, y1 = max(y0, cadre[0]), min(y1, cadre[1])
     w, h = int((x1 - x0) * echelle) + 1, int((y1 - y0) * echelle) + 1
     image = bytearray(b"\xff") * (w * h)
     rayon = epaisseur * echelle / 2
@@ -113,12 +121,7 @@ def png(traits, echelle: float = 0.6, epaisseur: float = 3.5, cadre=None) -> tup
                         gris = int(255 * (1 - min(1.0, couvert)))
                         image[y * w + x] = min(image[y * w + x], gris)
 
-    def bloc(nom: bytes, d: bytes) -> bytes:
-        return struct.pack(">I", len(d)) + nom + d + struct.pack(">I", zlib.crc32(nom + d))
-
-    lignes = b"".join(b"\0" + image[y * w:(y + 1) * w] for y in range(h))
-    return (b"\x89PNG\r\n\x1a\n" + bloc(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0))
-            + bloc(b"IDAT", zlib.compress(lignes)) + bloc(b"IEND", b"")), w, h
+    return png_gris(bytes(image), w, h), w, h
 
 
 def ecrire_png(chemin: Path, traits, **options) -> tuple[int, int]:
