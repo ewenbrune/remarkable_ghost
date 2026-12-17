@@ -28,7 +28,8 @@ def ecrire(suivi, points, pression=900, heure=0.0):
 class TabletteSimulee:
     """Page, barre d'outils et annulation, pilotées par les évènements du stylet."""
 
-    def __init__(self, bouton="stylo"):
+    def __init__(self, bouton="stylo", pdf=False):
+        self.decalage = barre.SANS_TEXTE if pdf else 0
         self.bouton, self.genre, self.ouverte, self.menu = bouton, 1, False, False
         self.reglages = {i: [1, 0] for i in range(9)}
         self.lasso, self.menu_gomme = True, False
@@ -40,6 +41,10 @@ class TabletteSimulee:
     def page(self):
         """Encre du calque actif."""
         return self.calques[self.actif]
+
+    def place(self, case, nom=""):
+        """Position d'un élément de la barre ; dans un PDF, tout remonte après les stylos."""
+        return case[0], case[1] + (0 if nom.startswith("stylo") else self.decalage)
 
     def noter(self):
         self.historique.append(([bytearray(c) for c in self.calques], self.actif))
@@ -66,11 +71,16 @@ class TabletteSimulee:
         if self.ouverte:
             for y in range(112, HAUTEUR):
                 g[y * LARGEUR:y * LARGEUR + 112] = b"\xff" * 112
-            self.carre(g, *barre.BOUTONS[self.bouton], 55)
+            self.carre(g, *self.place(barre.BOUTONS[self.bouton], self.bouton), 55)
+            self.carre(g, *self.place(barre.CALQUES), 12)
+            self.carre(g, *self.place(barre.ANNULER), 7)
+            if self.menu_calques:
+                self.carre(g, *self.place(barre.CALQUES), 55)
+                self.carre(g, *self.place(barre.CALQUES), 12, 255)
             if self.bouton == "gomme" and self.lasso:
-                self.carre(g, 38, 486, 2, 255)
+                self.carre(g, *self.place((38, 486)), 2, 255)
             if self.menu_gomme:
-                self.carre(g, *barre.MODES_GOMME[self.lasso], 55)
+                self.carre(g, *self.place(barre.MODES_GOMME[self.lasso]), 55)
         if self.menu_calques:
             self.dessiner_menu_calques(g)
         if self.menu:
@@ -125,9 +135,9 @@ class TabletteSimulee:
             self.carre(g, x, 55, 1)
 
     def dessiner_menu_calques(self, g):
-        n, fin = len(self.calques), calques.HAUT + calques.LIGNE * (len(self.calques) + 2)
-        for y in range(calques.HAUT, fin):
-            ligne, d = divmod(y - calques.HAUT, calques.LIGNE)
+        n, haut = len(self.calques), calques.HAUT + self.decalage
+        for y in range(haut, haut + calques.LIGNE * (n + 2)):
+            ligne, d = divmod(y - haut, calques.LIGNE)
             actif, debut = ligne == self.actif, y * LARGEUR
             g[debut + 112:debut + 836] = b"\0\0" + (b"\0" if actif else b"\xff") * 720 + b"\0\0"
             encre = b"\xff" if actif else b"\0"
@@ -156,17 +166,17 @@ class TabletteSimulee:
         if appui and pres(barre.CERCLE):
             self.ouverte = not self.ouverte
         elif appui and self.ouverte and x < 112:
-            if pres(barre.ANNULER) and self.historique:
+            if pres(self.place(barre.ANNULER)) and self.historique:
                 self.calques, self.actif = self.historique.pop()
-            if pres(calques.BOUTON):
+            if pres(self.place(barre.CALQUES)):
                 self.menu_calques = not self.menu_calques
             for nom, case in barre.BOUTONS.items():
-                if pres(case):
+                if pres(self.place(case, nom)) and not (nom == "texte" and self.decalage):
                     self.menu = nom == self.bouton == "stylo" and not self.menu
                     self.menu_gomme = nom == self.bouton == "gomme" and not self.menu_gomme
                     self.bouton = nom
         elif appui and self.menu_calques:
-            ligne = int(y - calques.HAUT) // calques.LIGNE
+            ligne = int(y - calques.HAUT - self.decalage) // calques.LIGNE
             assert 200 < x < 400, "hors du nom : œil, flèches ou corbeille"
             self.noter()
             if ligne < len(self.calques):
@@ -176,7 +186,7 @@ class TabletteSimulee:
                 self.calques.insert(0, bytearray(page_avec()))
                 self.actif = 0
         elif appui and self.menu_gomme:
-            self.lasso = pres(barre.MODES_GOMME[1])
+            self.lasso = pres(self.place(barre.MODES_GOMME[1]))
         elif appui and self.menu:
             for i, case in enumerate(barre.CASES_TYPES):
                 if pres(case):
@@ -204,11 +214,11 @@ class TabletteSimulee:
                 self.historique.pop()
 
 
-def brancher(test, bouton="stylo"):
+def brancher(test, bouton="stylo", pdf=False):
     """(tablette simulée, dialogue relié à elle), le temps du test."""
-    t, d = TabletteSimulee(bouton), Dialogue(Ecoute())
+    t, d = TabletteSimulee(bouton, pdf), Dialogue(Ecoute())
     for cible, nom, valeur in [(ecran, "capturer", t.capturer), (stylet, "envoyer", t.envoyer),
-                               (doigts, "envoyer", t.toucher), (documents, "est_un_carnet", lambda doc: True), (time, "sleep", lambda s: None),
+                               (doigts, "envoyer", t.toucher), (documents, "est_un_carnet", lambda doc: not pdf), (time, "sleep", lambda s: None),
                                (d.ecoute, "demarrer", lambda: None),
                                (documents, "trouver", lambda c=None: {"id": "d", "visibleName": "T"}),
                                (documents, "affichage", lambda: documents.Affichage(True, "d")),

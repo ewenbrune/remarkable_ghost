@@ -1,5 +1,6 @@
 """Conversation complète sur la tablette simulée."""
 import unittest
+from functools import partial
 from unittest.mock import patch
 
 from remarkable_ghost.appareil import calques, documents, stylet
@@ -231,7 +232,7 @@ class SurNotreCalque(unittest.TestCase):
         t.calques.insert(0, bytearray(b"\xff" * len(t.page)))
         t.calques.insert(0, bytearray(b"\xff" * len(t.page)))
         t.actif = 2
-        trait = [(-302.0, 1000.0)]
+        trait = [(-327.0 + k, 1000.0) for k in range(50)]
         lus = [Calque(True, [], False), Calque(True, [trait], True), Calque(True, [trait], False)]
         with patch.object(documents, "pages_recentes", lambda doc: [b""]), patch.object(calques, "lire_calques", lambda b: lus):
             d.dessiner(self.LIGNE, mon_calque=True)
@@ -247,6 +248,23 @@ class SurNotreCalque(unittest.TestCase):
         with patch.object(d, "_ecrire", side_effect=ErreurTablette("panne")), self.assertRaisesRegex(ErreurTablette, "panne"):
             d.dessiner(self.LIGNE, mon_calque=True)
         self.assertEqual((len(t.calques), t.actif, d.historique.actions), (2, 1, []))
+
+
+class DansUnPdf:
+    """Sans bouton « texte », tout remonte dans la barre : viser les calques au même endroit toucherait « annuler »."""
+
+    def setUp(self):
+        p = patch.dict(globals(), brancher=partial(brancher, pdf=True))
+        p.start()
+        self.addCleanup(p.stop)
+
+
+class OutilsPdf(DansUnPdf, Outils):
+    pass
+
+
+class SurNotreCalquePdf(DansUnPdf, SurNotreCalque):
+    pass
 
 
 class Vue(unittest.TestCase):

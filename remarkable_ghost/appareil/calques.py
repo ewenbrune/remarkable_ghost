@@ -13,11 +13,10 @@ from ..geometrie import LARGEUR
 from ..image.encre import NOIR, traits_visibles
 from ..image.page_rm import lire_calques
 from . import documents
-from .barre import BarreOuverte
+from .barre import CALQUES, BarreOuverte, decalage
 from .connexion import ErreurTablette
 
-BOUTON = (56, 728)
-HAUT, LIGNE = 672, 112                      # haut du menu, hauteur d'une ligne
+HAUT, LIGNE = 672, 112                      # haut du menu dans un carnet, hauteur d'une ligne
 BORDS = (113, 834)                          # traits verticaux du cadre
 NOM, FOND, FLECHE = 260, 128, 492           # colonnes : nom du calque, fond de la ligne, flèche « monter »
 OEIL = range(140, 200)
@@ -34,13 +33,13 @@ class Menu(NamedTuple):
 
 def lire_menu(gris) -> Menu | None:
     """Menu des calques lu sur une capture ; None s'il est fermé ou s'il n'a pas la forme attendue."""
-    bas = HAUT
+    bas = haut = HAUT + decalage(gris)
     while all(gris[bas * LARGEUR + x] < NOIR for x in BORDS):
         bas += 1
-    lignes, reste = divmod(bas - HAUT, LIGNE)
+    lignes, reste = divmod(bas - haut, LIGNE)
     if reste or lignes < 2:
         return None
-    milieux = [HAUT + LIGNE // 2 + k * LIGNE for k in range(lignes - 1)]
+    milieux = [haut + LIGNE // 2 + k * LIGNE for k in range(lignes - 1)]
     noir = [gris[y * LARGEUR + FOND] < NOIR for y in milieux]
     # La flèche « monter » n'est là qu'à partir de deux calques ; le modèle de page n'en a jamais.
     fleches = [all((gris[(y + d) * LARGEUR + FLECHE] < NOIR) != n for d in (-6, 0, 6)) for y, n in zip(milieux, noir)]
@@ -55,17 +54,18 @@ def lire_menu(gris) -> Menu | None:
 def menu_ouvert():
     """(barre, menu des calques), le temps du bloc."""
     with BarreOuverte() as barre:
+        bouton = CALQUES[0], CALQUES[1] + decalage(barre.gris)
         if lire_menu(barre.gris) is None:
-            barre.toucher(BOUTON, lambda g: lire_menu(g) is not None)
+            barre.toucher(bouton, lambda g: lire_menu(g) is not None)
         try:
             yield barre, lire_menu(barre.gris)
         finally:
-            barre.toucher(BOUTON, lambda g: lire_menu(g) is None)
+            barre.toucher(bouton, lambda g: lire_menu(g) is None)
 
 
 def _activer(barre, ligne):
     if lire_menu(barre.gris).actif != ligne:
-        barre.toucher((NOM, HAUT + LIGNE // 2 + ligne * LIGNE), lambda g: (m := lire_menu(g)) and m.actif == ligne)
+        barre.toucher((NOM, HAUT + decalage(barre.gris) + LIGNE // 2 + ligne * LIGNE), lambda g: (m := lire_menu(g)) and m.actif == ligne)
 
 
 def defaire_changement(depart: Menu) -> None:
@@ -137,8 +137,9 @@ class Calques:
     @staticmethod
     def _dans_le_fichier(doc, gris):
         """[(nombre de calques, ligne)] de nos calques, d'après le fichier de la page affichée."""
+        pdf = not documents.est_un_carnet(doc)
         for contenu in documents.pages_recentes(doc):
             calques = lire_calques(contenu)
-            if traits_visibles(gris, [t for c in calques if c.visible for t in c.traits]):
+            if traits_visibles(gris, [t for c in calques if c.visible for t in c.traits], pdf):
                 return [(len(calques), k) for k, c in enumerate(calques) if c.de_nous]
         return []

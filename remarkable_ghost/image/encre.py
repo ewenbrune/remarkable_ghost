@@ -66,15 +66,27 @@ def encre_autour(gris, dedans, dehors):
                for y in range(y0, y1) if occupee(gris, y, x0, x1) for x in range(x0, x1))
 
 
-def traits_visibles(gris, traits):
-    """Vrai si ces traits d'un fichier .rm sont bien à l'écran : c'est donc la page affichée, même défilée."""
-    points = [(int(x + LARGEUR / 2), int(y)) for t in traits for x, y in t]
-    points = [(x, y) for x, y in points if 2 <= x < LARGEUR - 2]
-    points = points[::max(1, len(points) // 400)]
+def traits_visibles(gris, traits, pdf=False):
+    """Vrai si ces traits d'un fichier .rm sont bien à l'écran : c'est donc la page affichée, même défilée.
+
+    Dans un PDF, la page est réduite pour tenir à l'écran, mais ses traits sont notés à la taille d'origine :
+    l'échelle dépend du format (0,71 pour une page A4), donc on la cherche.
+    """
+    if pdf:
+        return any(_posees(gris, _a_l_ecran(traits, 1.0015 ** k), 0, 0.95, 40) for k in range(-600, 400))
+    points = _a_l_ecran(traits)
     if not points:
         return False
     return (_posees(gris, points, 0, 0.9, 1)
             or any(_posees(gris, points, d, 0.95, 30) for d in range(4, max(y for _, y in points), 4)))
+
+
+def _a_l_ecran(traits, echelle=1.0):
+    """Au plus 800 points de ces traits, en pixels d'écran. Dans un fichier .rm, x part du milieu de la page."""
+    pas = max(1, sum(map(len, traits)) // 400)
+    points = [p for t in traits for p in t][::pas]
+    points = [(int(x * echelle + LARGEUR / 2), int(y * echelle)) for x, y in points]
+    return [(x, y) for x, y in points if 2 <= x < LARGEUR - 2]
 
 
 def descente_entre(avant, apres):

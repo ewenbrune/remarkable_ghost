@@ -1,4 +1,5 @@
 """Fichiers .rm, PNG et comparaison de captures."""
+import math
 import struct
 import tempfile
 import unittest
@@ -74,6 +75,16 @@ class Page(unittest.TestCase):
             g[int(y - 1200) * LARGEUR + int(x + 702)] = 0
         self.assertTrue(traits_visibles(g, ecriture))
         self.assertFalse(traits_visibles(g, [[(x, 3000 - y) for x, y in ecriture[0]]]))
+
+    def test_reconnait_la_page_reduite_d_un_pdf(self):
+        ecriture = [[(-600.0 + 10 * k, 900.0 + 300 * math.sin(k / 9)) for k in range(120)]]
+        g = bytearray(page_avec())
+        for x, y in ecriture[0]:
+            for d in (-1, 0, 1):                                # un vrai trait a au moins 3 pixels d'épaisseur
+                g[(int(y * 0.705) + d) * LARGEUR + int(x * 0.705 + 702)] = 0
+        self.assertTrue(traits_visibles(g, ecriture, pdf=True))
+        self.assertFalse(traits_visibles(g, ecriture))
+        self.assertFalse(traits_visibles(g, [[(-x, y) for x, y in ecriture[0]]], pdf=True))
 
     def test_refuse_un_autre_format(self):
         with self.assertRaises(ValueError):

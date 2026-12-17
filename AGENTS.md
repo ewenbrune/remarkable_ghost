@@ -63,7 +63,8 @@ Mesuré avec la version 3.29 ; à revérifier après une mise à jour.
 - **Calque annulé** : il reste dans le fichier, détaché de la racine.
 - **Doigts** : un seul ne fait rien sur une page, deux la font défiler ou zoomer, exactement de la distance ou du rapport demandé. Nos gestes portent un numéro de contact réservé (`doigts.NOS_NUMEROS`), que l'écoute ignore.
 - **Zoom** : de 0,5 à 5 environ. Tant que la page n'est pas à 1.0x, une étiquette reste en haut au milieu ; la toucher ramène à 1.0x, mais pas toujours à la même hauteur : on compare les images pour s'y remettre (`encre.descente_entre`). Après un geste, la barre de défilement reste affichée 2,6 secondes et fausserait les captures. L'épaisseur d'un trait suit le zoom : écrire zoomé ne l'affine pas.
-- **Carnet** : la page descend jusqu'à environ 1500 pixels sous son contenu. Pas essayé dans un PDF.
+- **Carnet** : la page descend jusqu'à environ 1500 pixels sous son contenu.
+- **PDF** : la page ne s'agrandit pas, il n'y a que ses marges. La barre n'a pas de bouton « texte » : tout ce qui le suit est 112 pixels plus haut, menus compris (`barre.decalage`). Viser les calques comme dans un carnet touche « annuler ». Les traits du fichier `.rm` sont à la taille d'origine de la page, réduite à l'écran (0,705 pour un PDF A4).
 - **Wi-Fi** : `rm-ssh-over-wlan on` (commande officielle) ouvre SSH sur `wlan0`. `connexion.py` choisit l'USB puis le Wi-Fi, et exige dans les deux cas la même clé d'hôte (`HostKeyAlias`). Mesuré : 62 ms par commande contre 48 en USB, 484 ms par capture contre 473. Ne jamais activer ce réglage sans l'accord de l'utilisateur.
 - **BusyBox** : pas de `head -n` ; utiliser `sed -n 1p` ou `tail -n`.
 
