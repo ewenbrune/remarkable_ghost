@@ -1,9 +1,13 @@
 """Documents, stylet, écoute, capture et choix d'outil, sans la tablette."""
+import os
 import struct
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-from remarkable_ghost.appareil import documents, doigts, ecoute, ecran, selection, stylet, vue
+from remarkable_ghost.appareil import connexion, documents, doigts, ecoute, ecran, selection, stylet, vue
 from remarkable_ghost.appareil.connexion import ErreurTablette
 from remarkable_ghost.appareil.stylet import images_trait
 from remarkable_ghost.geometrie import HAUTEUR, LARGEUR
@@ -136,3 +140,43 @@ class Doigts(unittest.TestCase):
             for centre in ((0, 0), (LARGEUR, HAUTEUR)):
                 for facteur in (1.5, 5):
                     vue.zoomer(facteur, centre)                 # lèverait ValueError
+
+
+class Connexion(unittest.TestCase):
+    def setUp(self):
+        dossier = tempfile.TemporaryDirectory()
+        self.addCleanup(dossier.cleanup)
+        self.joignables, self.lances = set(), []
+        for p in (patch.object(connexion, "CACHE", Path(dossier.name) / "ghost" / "wifi"), patch.object(connexion, "_hote", None),
+                  patch.object(connexion, "_joignable", lambda adresse, delai: adresse in self.joignables),
+                  patch.object(subprocess, "run", self.lancer), patch.dict(os.environ)):
+            p.start()
+            self.addCleanup(p.stop)
+        for variable in ("REMARKABLE_HOTE", "REMARKABLE_WIFI"):
+            os.environ.pop(variable, None)
+
+    def lancer(self, commande, **_):
+        hote = commande[-2].split("@")[1]
+        self.lances.append(hote)
+        sortie = b"    inet 192.0.2.7/24 brd 192.0.2.255 scope global wlan0" if "wlan0" in commande[-1] else b"ok"
+        return subprocess.CompletedProcess(commande, 0 if hote in self.joignables else 255, sortie, b"perdu")
+
+    def test_usb_puis_wifi_quand_le_cable_est_debranche(self):
+        self.joignables = {connexion.USB, "192.0.2.7"}
+        self.assertEqual(connexion.executer("true"), b"ok")
+        self.assertEqual(self.lances, [connexion.USB, connexion.USB])           # l'adresse Wi-Fi est notée au passage
+        self.joignables = {"192.0.2.7"}
+        self.assertEqual(connexion.executer("true"), b"ok")
+        self.assertEqual(self.lances[2:], [connexion.USB, "192.0.2.7"])
+        self.assertIn(f"HostKeyAlias={connexion.USB}", connexion.commande_ssh())
+
+    def test_injoignable(self):
+        with self.assertRaisesRegex(ErreurTablette, "première fois"):
+            connexion.executer("true")
+        os.environ["REMARKABLE_WIFI"] = "192.0.2.9"
+        with self.assertRaisesRegex(ErreurTablette, "192.0.2.9"):
+            connexion.executer("true")
+
+    def test_hote_impose(self):
+        os.environ["REMARKABLE_HOTE"] = "root@tablette"
+        self.assertEqual(connexion.commande_ssh()[-1], "root@tablette")

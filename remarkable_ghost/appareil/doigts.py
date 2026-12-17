@@ -7,7 +7,7 @@ import subprocess
 import time
 
 from ..geometrie import HAUTEUR, LARGEUR
-from .connexion import ErreurTablette, commande_ssh
+from .connexion import ErreurTablette, commande_ssh, oublier_hote
 
 PERIPHERIQUE = "/dev/input/event2"          # reMarkable 2
 EV_SYN, EV_ABS = 0, 3
@@ -60,4 +60,5 @@ def envoyer(images) -> None:
     except OSError:
         pass                                # connexion perdue : signalée par le code de retour
     if p.wait():
+        oublier_hote()
         raise ErreurTablette("connexion à la tablette perdue pendant un geste")

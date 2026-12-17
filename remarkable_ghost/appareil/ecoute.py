@@ -7,7 +7,7 @@ import time
 from ..geometrie import HAUTEUR
 from . import doigts
 from .stylet import CAPTEUR_X, EV_ABS, EV_KEY, EV_SYN, PERIPHERIQUE, PRESSION
-from .connexion import ErreurTablette, commande_ssh
+from .connexion import ErreurTablette, commande_ssh, oublier_hote
 
 GLISSEMENT = 60         # au-delà, un doigt a sans doute fait défiler ou tourné la page
 
@@ -89,6 +89,8 @@ class Ecoute:
     def demarrer(self):
         if self.flux and all(p.poll() is None for p in self.flux):
             return
+        if self.flux:                       # un flux est tombé : câble débranché, ou tablette en veille
+            oublier_hote()
         self.arreter()
         with self.verrou:
             self.suivi = Suivi()
@@ -98,7 +100,8 @@ class Ecoute:
             self.flux.append(p)
             if p.stdout.readline() != b"pret\n":
                 self.arreter()
-                raise ErreurTablette("tablette injoignable : est-elle branchée en USB et allumée ?")
+                oublier_hote()
+                raise ErreurTablette("connexion à la tablette refusée ou perdue : est-elle allumée et déverrouillée ?")
             threading.Thread(target=self._lire, args=(p, traiter, self.suivi), daemon=True).start()
 
     def arreter(self):

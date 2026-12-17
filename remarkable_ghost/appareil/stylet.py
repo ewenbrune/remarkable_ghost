@@ -5,7 +5,7 @@ import subprocess
 import time
 
 from ..geometrie import HAUTEUR, LARGEUR, PAS
-from .connexion import ErreurTablette, commande_ssh
+from .connexion import ErreurTablette, commande_ssh, oublier_hote
 
 PERIPHERIQUE = "/dev/input/event1"          # reMarkable 2
 CAPTEUR_X, CAPTEUR_Y = 20966, 15725         # étendue du capteur, tourné de 90 degrés
@@ -66,6 +66,7 @@ def envoyer(images: list[bytes], delai: float = 0.004) -> None:
             pass
         code = p.wait()
     if code:
+        oublier_hote()
         raise ErreurTablette(f"échec SSH pendant le tracé (code {code})")
 
 

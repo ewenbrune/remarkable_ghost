@@ -91,11 +91,24 @@ Une liste JSON. Les positions sont en pixels d'écran : 1404 × 1872, origine en
 
 L'alphabet couvre les chiffres, les lettres latines, les accents français et quelques symboles mathématiques. Il se complète dans `remarkable_ghost/trace/alphabet.py`.
 
+### Wi-Fi
+
+L'outil essaie l'USB, puis le Wi-Fi. La tablette refuse SSH par le Wi-Fi tant que vous ne l'avez pas autorisé, une fois, par USB :
+
+```sh
+ssh -i ~/.ssh/remarkable_zk root@10.11.99.1 rm-ssh-over-wlan on     # « off » pour refuser de nouveau
+```
+
+Utilisez ensuite l'outil une première fois par USB : il note l'adresse Wi-Fi de la tablette. Si votre box la change, rebranchez le câble un instant, ou réservez une adresse fixe dans la box. La tablette doit être réveillée : en veille, son Wi-Fi est coupé.
+
+Une fois l'accès autorisé, toute machine du même réseau peut tenter de se connecter à la tablette, sur tous les Wi-Fi qu'elle rejoint. Le mot de passe la protège ; désactivez l'accès avant d'utiliser un réseau public. L'outil, lui, n'accepte qu'une tablette dont il a déjà vu la clé par USB.
+
 ### Configuration
 
 | Variable | Valeur par défaut |
 |---|---|
-| `REMARKABLE_HOTE` | `root@10.11.99.1` |
+| `REMARKABLE_HOTE` | Choix automatique : `root@10.11.99.1` (USB), sinon le Wi-Fi |
+| `REMARKABLE_WIFI` | Dernière adresse Wi-Fi vue pendant une connexion USB |
 | `REMARKABLE_CLE` | `~/.ssh/remarkable_zk` |
 
 ## Limites
