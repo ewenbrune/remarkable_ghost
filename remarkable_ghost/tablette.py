@@ -1,7 +1,6 @@
 """Accès SSH à la tablette."""
 import json
 import os
-import shutil
 import subprocess
 
 BASE = "/home/root/.local/share/remarkable/xochitl"
@@ -12,13 +11,8 @@ class ErreurTablette(Exception):
 
 
 def commande_ssh() -> list[str]:
-    """Commande SSH, réglable par REMARKABLE_SSH, REMARKABLE_CLE et REMARKABLE_HOTE.
-
-    Sous WSL, le ssh.exe de Windows est préféré : il utilise la clé de Windows
-    sans qu'il faille la copier dans Linux.
-    """
-    programme = os.environ.get("REMARKABLE_SSH") or ("ssh.exe" if shutil.which("ssh.exe") else "ssh")
-    return [programme, "-i", os.environ.get("REMARKABLE_CLE", "~/.ssh/remarkable_zk"),
+    """Commande SSH, réglable par REMARKABLE_CLE et REMARKABLE_HOTE."""
+    return ["ssh", "-i", os.environ.get("REMARKABLE_CLE", "~/.ssh/remarkable_zk"),
             "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=8",
             os.environ.get("REMARKABLE_HOTE", "root@10.11.99.1")]
 

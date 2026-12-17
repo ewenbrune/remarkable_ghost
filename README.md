@@ -5,7 +5,7 @@ Lire et annoter un carnet **reMarkable 2** depuis un PC, par SSH.
 - **Lire** : récupère la dernière page modifiée d'un carnet et la convertit en PNG, même si elle dépasse l'écran.
 - **Tracer** : écrit du texte, des coches et des soulignements sur la page affichée, en simulant le stylet. Les traits s'effacent à la gomme, comme les autres.
 
-Python 3.10 ou plus récent, sans dépendance. Essayé sous WSL2 (Ubuntu 24.04) avec une reMarkable 2 branchée en USB et des pages au format `.rm` version 6.
+Pour Linux, avec Python 3.10 ou plus récent et `ssh`, sans autre dépendance. Essayé sous WSL2 (Ubuntu 24.04) avec une reMarkable 2 branchée en USB et des pages au format `.rm` version 6.
 
 L'idée d'écrire sur la page vient de [ghostwriter](https://github.com/awwaiid/ghostwriter).
 
@@ -18,6 +18,8 @@ L'idée d'écrire sur la page vient de [ghostwriter](https://github.com/awwaiid/
    ssh-keygen -t ed25519 -f ~/.ssh/remarkable_zk
    ssh root@10.11.99.1 'mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys' < ~/.ssh/remarkable_zk.pub
    ```
+
+   Sous WSL, lancez ces commandes dans Linux et gardez la clé dans votre dossier personnel Linux : `ssh` refuse une clé placée sous `/mnt/c`, car ses droits y sont trop ouverts.
 
 Une clé sans phrase de passe donne accès à toute la tablette à quiconque peut la lire.
 
@@ -53,7 +55,6 @@ L'alphabet couvre les chiffres, les lettres latines, les accents français et qu
 |---|---|
 | `REMARKABLE_HOTE` | `root@10.11.99.1` |
 | `REMARKABLE_CLE` | `~/.ssh/remarkable_zk` |
-| `REMARKABLE_SSH` | `ssh.exe` s'il est disponible (WSL), sinon `ssh` |
 
 ## Limites
 
