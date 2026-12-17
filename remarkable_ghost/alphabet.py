@@ -1,7 +1,7 @@
 """Alphabet de traits : transforme texte, coches et soulignements en traits de stylet.
 
-Grille d'un caractere : y = 0 en haut des majuscules, 4 en haut de « x », 10 ligne de base, 13 sous la ligne.
-Traits separes par « ; ». « ~ » = courbe lisse, sinon segments droits.
+Grille d'un caractère : y = 0 en haut des majuscules, 4 en haut de « x », 10 ligne de base, 13 sous la ligne.
+Traits séparés par « ; ». « ~ » = courbe lisse, sinon segments droits.
 """
 import unicodedata
 
@@ -89,9 +89,10 @@ GLYPHES = {
     "→": ".3,6.3 8,6.3;5.8,4.3 8,6.3 5.8,8.3",
     "✓": ".3,5.5 2.8,9.5 8,0",
 }
-# Accents : dessines au-dessus (ou au-dessous) de la lettre, centres en x = 0.
+# Accents : dessinés au-dessus (ou au-dessous) de la lettre, centrés en x = 0.
 ACCENTS = {"́": "-.8,2.8 1,1.2", "̀": "-1,1.2 .8,2.8", "̂": "-1.5,2.8 0,1.3 1.5,2.8",
            "̈": "-1.2,1.6 -1.2,2.2;1.2,1.6 1.2,2.2", "̧": "0,10.2 .8,11.6 -.6,12.4"}
+ESPACE, APPROCHE = 5.5, 2.2          # blanc entre les mots, entre les lettres
 EQUIVALENTS = {"’": "'", "−": "-", "–": "-", "*": "×"}
 
 
@@ -113,32 +114,42 @@ def _decoder(dessin):
         pts = [tuple(map(float, m.split(","))) for m in morceau.lstrip("~").split()]
         if morceau[0] == "~":
             traits.append(_lisser(pts))
-        else:                       # un trait par segment : coins nets malgre le lissage de la tablette
+        else:                       # un trait par segment : coins nets malgré le lissage de la tablette
             traits += [[a, b] for a, b in zip(pts, pts[1:])]
     return traits
 
 
+def _glyphe(c):
+    """Traits d'un caractère, et sa largeur."""
+    c = EQUIVALENTS.get(c, c)
+    if c in GLYPHES:
+        base, accents = c, ""
+    else:
+        base, *accents = unicodedata.normalize("NFD", c)
+    if base not in GLYPHES or any(a not in ACCENTS for a in accents):
+        raise ValueError(f"caractère absent de l'alphabet : {c!r}")
+    glyphe = _decoder(GLYPHES[base])
+    droite = max(px for t in glyphe for px, _ in t)
+    for a in accents:
+        glyphe += [[(px + droite / 2, py) for px, py in t] for t in _decoder(ACCENTS[a])]
+    return glyphe, droite
+
+
 def texte(s, x, y, hauteur=50):
-    """Traits de « s » ; (x, y) = debut de la ligne de base, hauteur = celle des majuscules, en pixels."""
+    """Traits de « s » ; (x, y) = début de la ligne de base, hauteur = celle des majuscules, en pixels."""
     u, traits = hauteur / 10, []
     for c in s:
-        c = EQUIVALENTS.get(c, c)
         if c == " ":
-            x += 3.5 * u
+            x += ESPACE * u
             continue
-        if c in GLYPHES:
-            base, accents = c, ""
-        else:
-            base, *accents = unicodedata.normalize("NFD", c)
-        if base not in GLYPHES or any(a not in ACCENTS for a in accents):
-            raise ValueError(f"caractere absent de l'alphabet : {c!r}")
-        glyphe = _decoder(GLYPHES[base])
-        droite = max(px for t in glyphe for px, _ in t)
-        for a in accents:
-            glyphe += [[(px + droite / 2, py) for px, py in t] for t in _decoder(ACCENTS[a])]
+        glyphe, droite = _glyphe(c)
         traits += [[(x + px * u, y + (py - 10) * u) for px, py in t] for t in glyphe]
-        x += (droite + 1.6) * u
+        x += (droite + APPROCHE) * u
     return traits
+
+
+def largeur(s, hauteur=50):
+    return sum(ESPACE if c == " " else _glyphe(c)[1] + APPROCHE for c in s) * hauteur / 10
 
 
 def annotations(liste):

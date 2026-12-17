@@ -1,3 +1,4 @@
+import io
 import json
 import struct
 import tempfile
@@ -5,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from remarkable_ghost import HAUTEUR, LARGEUR, cli, tablette
+from remarkable_ghost import LARGEUR, cli, dialogue, mcp, tablette
 from remarkable_ghost.alphabet import GLYPHES, annotations, texte
 from remarkable_ghost.page import ENTETE, TAILLE_ENTETE, ecrire_png, lire_traits
 from remarkable_ghost.stylet import images_trait
@@ -86,6 +87,114 @@ class GardeFou(unittest.TestCase):
                 envoyer.assert_not_called()
                 cli.main(["tracer", str(notes), "--carnet", "Autre"])
                 envoyer.assert_called_once()
+
+
+class TabletteSimulee:
+    """Page défilée de 1500 px : ce qui est tracé à l'écran arrive 1500 px plus bas."""
+    DY = 1500
+
+    def __init__(self, traits, affichee=True):
+        self.traits, self.affichee, self.date = list(traits), affichee, 0
+
+    def envoyer(self, images):
+        if not self.affichee:
+            return
+        points, gomme = [], False
+        for i in images:
+            v = [struct.unpack_from("<HHi", i, k * 16 + 8) for k in range(7)]
+            gomme = v[0][1] == 321
+            if v[1][2]:
+                points.append((v[3][2] / 15725 * 1404 - 702, (1 - v[2][2] / 20966) * 1872 + self.DY))
+            elif points:
+                if gomme:
+                    self.traits = [(o, t) for o, t in self.traits if not any(
+                        abs(x - a) < 10 and abs(y - b) < 10 for x, y in t for a, b in points)]
+                else:
+                    self.traits.append((17, points))
+                points = []
+        self.date += 1
+
+
+class Conversation(unittest.TestCase):
+    DOC = {"id": "d", "visibleName": "Test", "lastOpened": "1"}
+
+    def simuler(self, sim):
+        for cible, nom, valeur in [
+                (tablette, "trouver", lambda c=None: self.DOC), (tablette, "exiger_dernier_ouvert", lambda c: None),
+                (tablette, "page_recente", lambda d: ("d/p.rm", sim.date, 99)), (tablette, "contenu", lambda c: b""),
+                (dialogue, "lire_traits", lambda b: (list(sim.traits), 0)), (dialogue, "envoyer", sim.envoyer),
+                (dialogue.time, "sleep", lambda s: None)]:
+            p = patch.object(cible, nom, valeur)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_ecrit_sous_le_dernier_trait_et_efface_les_reperes(self):
+        texte_utilisateur = (17, [(-500.0, 1700.0), (300.0, 1750.0)])
+        sim = TabletteSimulee([texte_utilisateur])
+        self.simuler(sim)
+        dialogue.Dialogue().repondre("Oui")
+        self.assertIn(texte_utilisateur, sim.traits)
+        reponse = [y for t in sim.traits if t != texte_utilisateur for _, y in t[1]]
+        self.assertGreater(min(reponse), 1750)
+        self.assertLess(max(reponse), 1900)
+
+    def test_ancien_repere_au_meme_endroit(self):
+        sim = TabletteSimulee([(17, [(0.0, 1600.0), (50.0, 1600.0)])])
+        self.simuler(sim)
+        sim.envoyer(dialogue.images_trait([dialogue.REPERES[0], (1387, 700)]))
+        dialogue.Dialogue().repondre("Oui")
+        self.assertFalse([t for _, t in sim.traits if t[0][0] > 600])
+
+    def test_manque_de_place(self):
+        sim = TabletteSimulee([(17, [(0.0, 3300.0), (50.0, 3300.0)])])
+        self.simuler(sim)
+        with self.assertRaisesRegex(tablette.ErreurTablette, "place"):
+            dialogue.Dialogue().repondre("Oui")
+        self.assertEqual(len(sim.traits), 1)
+
+    def test_page_non_affichee(self):
+        sim = TabletteSimulee([], affichee=False)
+        self.simuler(sim)
+        with patch.object(dialogue.time, "monotonic", side_effect=range(0, 10000, 5)), \
+                self.assertRaisesRegex(tablette.ErreurTablette, "repères"):
+            dialogue.Dialogue().repondre("Oui")
+
+    def test_attend_un_nouveau_message(self):
+        sim = TabletteSimulee([(17, [(0.0, 10.0), (5.0, 10.0)])])
+        self.simuler(sim)
+        d = dialogue.Dialogue()
+        self.assertIsNone(d.attendre(delai=0)[1])
+        sim.traits.append((17, [(0.0, 500.0), (50.0, 500.0)]))
+        self.assertTrue(d.attendre(delai=0)[1].startswith(b"\x89PNG"))
+        self.assertIsNone(d.attendre(delai=0)[1])
+
+    def test_coupe_les_lignes(self):
+        lignes = dialogue.couper("un mot " * 30 + "\nfin")
+        self.assertGreater(len(lignes), 2)
+        self.assertEqual(lignes[-1], "fin")
+
+
+class Mcp(unittest.TestCase):
+    def demander(self, methode, **params):
+        sortie = io.StringIO()
+        fil = mcp.Serveur(sortie).traiter({"jsonrpc": "2.0", "id": 1, "method": methode, "params": params})
+        if fil:
+            fil.join(5)
+        return json.loads(sortie.getvalue())
+
+    def test_poignee_de_main_et_outils(self):
+        r = self.demander("initialize", protocolVersion="2025-03-26")
+        self.assertEqual(r["result"]["protocolVersion"], "2025-03-26")
+        noms = [o["name"] for o in self.demander("tools/list")["result"]["tools"]]
+        self.assertEqual(noms, ["lire_page", "attendre_message", "repondre"])
+        self.assertIn("error", self.demander("inconnue"))
+
+    def test_resultat_et_erreur(self):
+        with patch.object(dialogue.Dialogue, "lire", return_value=("Test", b"png")):
+            types = [c["type"] for c in self.demander("tools/call", name="lire_page")["result"]["content"]]
+            self.assertEqual(types, ["text", "image"])
+        with patch.object(dialogue.Dialogue, "lire", side_effect=tablette.ErreurTablette("non")):
+            self.assertTrue(self.demander("tools/call", name="lire_page")["result"]["isError"])
 
 
 if __name__ == "__main__":

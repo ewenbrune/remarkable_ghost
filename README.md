@@ -4,6 +4,7 @@ Lire et annoter un carnet **reMarkable 2** depuis un PC, par SSH.
 
 - **Lire** : récupère la dernière page modifiée d'un carnet et la convertit en PNG, même si elle dépasse l'écran.
 - **Tracer** : écrit du texte, des coches et des soulignements sur la page affichée, en simulant le stylet. Les traits s'effacent à la gomme, comme les autres.
+- **Discuter** : un serveur MCP permet à Claude de lire ce que vous écrivez et de répondre en dessous.
 
 Pour Linux, avec Python 3.10 ou plus récent et `ssh`, sans autre dépendance. Essayé sous WSL2 (Ubuntu 24.04) avec une reMarkable 2 branchée en USB et des pages au format `.rm` version 6.
 
@@ -36,6 +37,28 @@ python3 -m remarkable_ghost tracer exemples/essai.json --apercu sorties/essai.pn
 python3 -m remarkable_ghost tracer exemples/essai.json --carnet "Mon carnet"
 ```
 
+### Discuter avec Claude (MCP)
+
+Le serveur fournit trois outils : `lire_page`, `attendre_message` et `repondre`. Exemple de `.mcp.json` sous Linux :
+
+```json
+{
+  "mcpServers": {
+    "remarkable": {
+      "command": "python3",
+      "args": ["-m", "remarkable_ghost.mcp"],
+      "env": { "PYTHONPATH": "/chemin/vers/remarkable_ghost" }
+    }
+  }
+}
+```
+
+Si Claude tourne sous Windows et l'outil dans WSL, la commande devient `wsl.exe`, avec les arguments `--cd /chemin/linux/remarkable_ghost -e python3 -m remarkable_ghost.mcp`.
+
+Demandez ensuite à Claude : « discutons sur la tablette ». Laissez le carnet ouvert et levez le stylet après chaque message. Une réponse prend environ 30 secondes, car la tablette met du temps à enregistrer la page.
+
+Avant de répondre, l'outil trace deux petits points dans la marge droite pour mesurer le défilement et le zoom, puis les gomme. Si la place manque sous le dernier texte, il n'écrit pas et demande de faire défiler la page.
+
 ### Annotations
 
 Une liste JSON. Les positions sont en pixels d'écran : 1404 × 1872, origine en haut à gauche.
@@ -58,8 +81,8 @@ L'alphabet couvre les chiffres, les lettres latines, les accents français et qu
 
 ## Limites
 
-- **Les traits vont sur ce qui est affiché.** L'outil vérifie que le carnet demandé est le dernier ouvert, mais pas qu'il est encore à l'écran, ni sur quelle page. Restez sur la bonne page, stylet levé.
-- **Pas de défilement ni de zoom** pendant le tracé : les positions seraient décalées.
+- **Les traits vont sur ce qui est affiché.** Si la tablette montre la liste des documents ou un menu, le stylet simulé peut y toucher quelque chose. L'outil vérifie que le carnet demandé est le dernier ouvert, mais pas qu'il est encore à l'écran, ni sur quelle page. Restez sur la bonne page, stylet levé.
+- **Pas de défilement ni de zoom** avec la commande `tracer` : les positions seraient décalées. L'outil MCP `repondre`, lui, les mesure.
 - La lecture donne la dernière version enregistrée par la tablette, qui peut avoir un peu de retard.
 - Le rendu PNG ignore les couleurs, l'épaisseur des traits et le texte tapé au clavier.
 - Les autres modèles ne sont pas pris en charge : le capteur et l'écran y sont différents.

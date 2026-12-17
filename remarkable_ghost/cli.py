@@ -8,12 +8,12 @@ from . import LARGEUR
 from .alphabet import annotations
 from .page import ecrire_png, lire_traits
 from .stylet import envoyer, images_trait
-from .tablette import ErreurTablette, derniere_page, exiger_dernier_ouvert
+from .tablette import ErreurTablette, contenu, exiger_dernier_ouvert, page_recente, trouver
 
 
 def lire(a) -> None:
-    donnees, age = derniere_page(a.carnet)
-    traits, illisibles = lire_traits(donnees)
+    chemin, _, age = page_recente(trouver(a.carnet))
+    traits, illisibles = lire_traits(contenu(chemin))
     w, h = ecrire_png(a.sortie, traits)
     print(f"{a.sortie} : {len(traits)} traits, {w}x{h}, page enregistrée il y a {age} s")
     if illisibles:

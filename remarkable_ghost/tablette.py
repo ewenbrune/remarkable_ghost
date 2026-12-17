@@ -34,16 +34,32 @@ def documents() -> list[dict]:
     return [d for d in docs.values() if d.get("type") == "DocumentType"]
 
 
-def derniere_page(carnet: str) -> tuple[bytes, int]:
-    """Contenu de la dernière page modifiée du carnet, et son âge en secondes."""
-    trouves = [d for d in documents() if d["visibleName"] == carnet]
+def ouverture(doc: dict) -> int:
+    return int(doc.get("lastOpened") or 0)
+
+
+def trouver(carnet: str | None = None) -> dict:
+    """Document portant ce nom exact ; sans nom, le dernier ouvert."""
+    docs = documents()
+    if carnet is None:
+        return max(docs, key=ouverture)
+    trouves = [d for d in docs if d["visibleName"] == carnet]
     if len(trouves) != 1:
         raise ErreurTablette(f"{len(trouves)} document(s) nommé(s) « {carnet} » : il en faut exactement un")
-    sortie = executer(f"cd {BASE} && F=$(ls -t {trouves[0]['id']}/*.rm 2>/dev/null | sed -n 1p); "
-                      "[ -n \"$F\" ] || exit 0; echo $F; echo $(($(date +%s) - $(stat -c %Y $F)))").decode().split()
+    return trouves[0]
+
+
+def page_recente(doc: dict) -> tuple[str, int, int]:
+    """Dernière page modifiée : (chemin, date d'enregistrement, âge en secondes)."""
+    sortie = executer(f"cd {BASE} && F=$(ls -t {doc['id']}/*.rm 2>/dev/null | sed -n 1p); "
+                      "[ -n \"$F\" ] || exit 0; echo $F $(stat -c %Y $F) $(date +%s)").decode().split()
     if not sortie:
-        raise ErreurTablette(f"« {carnet} » ne contient aucune page écrite")
-    return executer(f"cat {BASE}/{sortie[0]}"), int(sortie[1])
+        raise ErreurTablette(f"« {doc['visibleName']} » ne contient aucune page écrite")
+    return sortie[0], int(sortie[1]), int(sortie[2]) - int(sortie[1])
+
+
+def contenu(chemin: str) -> bytes:
+    return executer(f"cat {BASE}/{chemin}")
 
 
 def exiger_dernier_ouvert(carnet: str) -> None:
@@ -51,6 +67,6 @@ def exiger_dernier_ouvert(carnet: str) -> None:
 
     Attention : cela ne prouve pas que le carnet est affiché à cet instant.
     """
-    dernier = max(documents(), key=lambda d: int(d.get("lastOpened") or 0))
+    dernier = max(documents(), key=ouverture)
     if dernier["visibleName"] != carnet:
         raise ErreurTablette(f"REFUS : dernier document ouvert = « {dernier['visibleName']} », attendu « {carnet} »")
