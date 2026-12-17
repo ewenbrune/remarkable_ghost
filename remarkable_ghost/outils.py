@@ -8,6 +8,10 @@ from .geometrie import ECHELLE, HAUTEUR, LARGEUR
 OUTILS = {}                     # nom -> (fonction, définition MCP)
 
 CARNET = {"type": "string", "description": "Nom exact du document attendu : refuse d'écrire si un autre est ouvert. Facultatif."}
+MON_CALQUE = {"type": "boolean", "default": False, "description":
+              "Vrai : travailler sur ton propre calque, créé si besoin, puis revenir à celui de l'utilisateur. Environ 10 s de "
+              "plus. À choisir pour annoter ou corriger, surtout dans un livre : l'utilisateur peut masquer tes notes et les "
+              "gommer ne touche pas son écriture. Faux pour discuter."}
 POINT = {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}
 REPERE = (f"Positions en pixels de la dernière image reçue ({LARGEUR // ECHELLE} × {HAUTEUR // ECHELLE}, origine en haut "
           "à gauche) : appeler lire_page avant si besoin.")
@@ -48,9 +52,9 @@ def attendre_message(d, delai=120, silence=2.5):
        message={"type": "string", "description": "Texte ; les retours à la ligne sont conservés."},
        attendre={"type": "integer", "minimum": 0, "maximum": 600, "default": 0,
                  "description": "Après l'écriture, secondes d'attente du message suivant. 300 pour discuter."},
-       carnet=CARNET)
-def repondre(d, message, attendre=0, carnet=None):
-    nom, dessous = d.repondre(message, carnet)
+       mon_calque=MON_CALQUE, carnet=CARNET)
+def repondre(d, message, attendre=0, mon_calque=False, carnet=None):
+    nom, dessous = d.repondre(message, carnet, mon_calque)
     texte = f"Réponse écrite dans « {nom} »" + ("." if dessous else ", au-dessus faute de place en dessous.")
     if not attendre:
         return texte, None
@@ -71,22 +75,23 @@ def repondre(d, message, attendre=0, carnet=None):
                "texte": {"type": "string", "description": "Pour « texte » : une ligne."},
                "hauteur": {"type": "number", "minimum": 8, "maximum": 100, "default": 20,
                            "description": "Pour « texte » : hauteur des majuscules."}}}},
-       carnet=CARNET)
-def dessiner(d, formes, carnet=None):
-    nom, image = d.dessiner(formes, carnet)
+       mon_calque=MON_CALQUE, carnet=CARNET)
+def dessiner(d, formes, mon_calque=False, carnet=None):
+    nom, image = d.dessiner(formes, carnet, mon_calque)
     return f"Dessin tracé dans « {nom} ». Vérifie sur l'image qu'il est bien placé.", image
 
 
 @outil("Efface toute l'encre d'une ou plusieurs zones de la page affichée. Coupe net sur le contour : un trait à "
-       "cheval n'est effacé que dans la zone. " + REPERE + " Rester à x > 60. Environ 4 s pour un petit rectangle isolé, 8 s sinon. N'efface pas le texte imprimé. L'outil de "
+       "cheval n'est effacé que dans la zone. " + REPERE + " Rester à x > 60. Environ 4 s pour un petit rectangle isolé, 8 s sinon. N'efface pas le texte imprimé, ni "
+       "ce qui est sur un autre calque : mon_calque pour tes annotations, sans pour le reste. L'outil de "
        "l'utilisateur est remis ensuite. Renvoie l'image du résultat.", requis=["zones"], destructif=True,
        zones={"type": "array", "minItems": 1, "maxItems": 20,
               "items": {"type": "array", "minItems": 2, "maxItems": 100, "items": POINT},
               "description": "Chaque zone : deux coins opposés d'un rectangle, ou au moins trois points d'un contour libre, "
                              "fermé automatiquement, pour passer entre des textes à garder."},
-       carnet=CARNET)
-def gommer(d, zones, carnet=None):
-    nom, image = d.gommer(zones, carnet)
+       mon_calque=MON_CALQUE, carnet=CARNET)
+def gommer(d, zones, mon_calque=False, carnet=None):
+    nom, image = d.gommer(zones, carnet, mon_calque)
     return f"Effacé dans « {nom} ». Vérifie le résultat sur l'image.", image
 
 

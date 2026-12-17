@@ -2,14 +2,17 @@
 import math
 import struct
 from pathlib import Path
+from typing import NamedTuple
 
 from ..geometrie import HAUTEUR, LARGEUR
 from .png import encoder
 
 ENTETE = b"reMarkable .lines file, version=6"
 TAILLE_ENTETE = 43
-BLOC_TRAIT = 5
+BLOC_ARBRE, BLOC_NOEUD, BLOC_GROUPE, BLOC_TRAIT = 1, 2, 4, 5
+RACINE = (0, 1)                             # identifiant du nœud qui porte les calques
 GOMMES = {6, 8}
+PINCEAU = 12
 
 
 class _Lecteur:
@@ -36,8 +39,8 @@ class _Lecteur:
         etiquette = self.varuint()
         genre = etiquette & 0xF
         if genre == 0xF:
-            self.p += 1
-            v = self.varuint()
+            auteur = self.prendre("<B")
+            v = auteur, self.varuint()     # identifiant
         elif genre in (0xC, 0x4):
             v = self.prendre("<I")
         elif genre == 0x8:
@@ -49,37 +52,101 @@ class _Lecteur:
         return etiquette >> 4, genre, v
 
 
+def _blocs(b: bytes):
+    """Pour chaque bloc : (genre, version, lecteur, fin)."""
+    if not b.startswith(ENTETE):
+        raise ValueError("format non pris en charge (il faut un fichier .rm version 6)")
+    pos = TAILLE_ENTETE
+    while pos + 8 <= len(b):
+        longueur, _, _, version, genre = struct.unpack_from("<IBBBB", b, pos)
+        yield genre, version, _Lecteur(b, pos + 8), pos + 8 + longueur
+        pos += 8 + longueur
+
+
+def _lire_trait(lecteur, version, fin):
+    """(calque, outil, points, pressions), ou None pour un trait effacé, qui n'a pas de champ 6."""
+    calque = lecteur.champ()[2]
+    while lecteur.p < fin:
+        numero, type_champ, _ = lecteur.champ()
+        if (numero, type_champ) == (6, 0xC):
+            lecteur.p += 1
+            outil = lecteur.champ()[2]
+            for _ in range(3):              # couleur, épaisseur, longueur de départ
+                lecteur.champ()
+            octets = lecteur.champ()[2]
+            taille = 14 if version >= 2 else 24
+            debuts = range(lecteur.p, lecteur.p + octets, taille)
+            return (calque, outil, [struct.unpack_from("<ff", lecteur.b, i) for i in debuts],
+                    [lecteur.b[i + 13] for i in debuts] if version >= 2 else [])
+    return None
+
+
 def lire_traits(b: bytes) -> tuple[list[tuple[int, list]], int]:
     """Renvoie ([(outil, points)], nombre de blocs illisibles).
 
     Repère des points : x centré sur 0 (de -702 à 702), y vers le bas.
     """
-    if not b.startswith(ENTETE):
-        raise ValueError("format non pris en charge (il faut un fichier .rm version 6)")
-    traits, illisibles, pos = [], 0, TAILLE_ENTETE
-    while pos + 8 <= len(b):
-        longueur, _, _, version, genre = struct.unpack_from("<IBBBB", b, pos)
-        lecteur, fin = _Lecteur(b, pos + 8), pos + 8 + longueur
-        pos = fin
-        if genre != BLOC_TRAIT:
-            continue
-        try:
-            while lecteur.p < fin:
-                numero, type_champ, _ = lecteur.champ()
-                if (numero, type_champ) != (6, 0xC):
-                    continue                # un trait effacé n'a pas de champ 6
-                lecteur.p += 1
-                outil = lecteur.champ()[2]
-                for _ in range(3):          # couleur, épaisseur, longueur de départ
-                    lecteur.champ()
-                octets = lecteur.champ()[2]
-                taille = 14 if version >= 2 else 24
-                traits.append((outil, [struct.unpack_from("<ff", b, lecteur.p + i)
-                                       for i in range(0, octets, taille)]))
-                break
-        except (ValueError, IndexError, struct.error):
-            illisibles += 1
+    traits, illisibles = [], 0
+    for genre, version, lecteur, fin in _blocs(b):
+        if genre == BLOC_TRAIT:
+            try:
+                if trait := _lire_trait(lecteur, version, fin):
+                    traits.append(trait[1:3])
+            except (ValueError, IndexError, struct.error):
+                illisibles += 1
     return traits, illisibles
+
+
+class Calque(NamedTuple):
+    visible: bool
+    traits: list                            # points de chaque trait
+    de_nous: bool                           # uniquement des traits simulés
+
+
+def _simule(outil, pressions) -> bool:
+    """Vrai si ce trait est le nôtre : sa pression, constante, monte puis ne redescend jamais.
+
+    Le pinceau la module selon la vitesse, mais elle reste alors sous le plafond jusqu'au bout.
+    """
+    if not pressions:
+        return False
+    if outil == PINCEAU:
+        return max(pressions) <= 124 and pressions[-1] >= 110
+    return all(b >= a - 2 for a, b in zip(pressions, pressions[1:]))
+
+
+def _tous_simules(traits) -> bool:
+    """Au moins un trait assez long pour être sûr, avec sa pression en plateau, et aucun trait humain."""
+    return (any(len(p) >= 5 and p[-1] - p[len(p) // 2] <= 3 for *_, p in traits)
+            and all(_simule(outil, p) for _, outil, _, p in traits))
+
+
+def lire_calques(b: bytes) -> list[Calque]:
+    """Calques d'une page, de haut en bas comme dans le menu de la tablette.
+
+    Un calque dont la création est annulée reste dans le fichier, détaché de la racine.
+    """
+    rattaches, visibles, ordre, traits = {}, {}, [], {}
+    for genre, version, lecteur, fin in _blocs(b):
+        if genre == BLOC_ARBRE:             # création d'un nœud, ou déplacement du nœud `deplace`
+            noeud, deplace, _, _, parent = (lecteur.champ()[2] for _ in range(5))
+            rattaches[noeud if deplace == (0, 0) else deplace] = parent == RACINE
+        elif genre == BLOC_NOEUD:
+            visibles[lecteur.champ()[2]] = lecteur.b[fin - 1] == 1
+        elif genre == BLOC_GROUPE:          # suite ordonnée : chaque élément dit qui est à sa gauche
+            parent, element, gauche, _, efface = (lecteur.champ()[2] for _ in range(5))
+            if parent == RACINE:
+                noeud = None
+                if not efface and lecteur.p < fin:
+                    lecteur.champ()
+                    lecteur.p += 1
+                    noeud = lecteur.champ()[2]
+                rang = next((i + 1 for i, (e, _) in enumerate(ordre) if e == gauche), 0)
+                ordre.insert(rang, (element, noeud))
+        elif genre == BLOC_TRAIT and (trait := _lire_trait(lecteur, version, fin)):
+            traits.setdefault(trait[0], []).append(trait)
+    return [Calque(visibles.get(n, True), [t[2] for t in traits.get(n, [])], _tous_simules(traits.get(n, [])))
+            for _, n in reversed(ordre) if rattaches.get(n)]
 
 
 def dessiner(traits, echelle: float = 0.6, epaisseur: float = 3.5) -> tuple[bytes, int, int]:

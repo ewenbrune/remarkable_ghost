@@ -67,6 +67,8 @@ Demandez ensuite à Claude : « discutons sur la tablette ». Laissez le carnet 
 | `annuler` | Retire la dernière action de Claude, jamais les vôtres |
 | `choisir_outil` | Type de stylo, épaisseur et couleur |
 
+**Calques** : `repondre`, `dessiner` et `gommer` peuvent travailler sur un calque réservé à Claude. Demandez par exemple « annote sur ton calque ». Vos traits ne risquent rien, et vous masquez ou supprimez ses notes depuis le menu des calques. Claude revient toujours au vôtre, ce qui ajoute environ 10 secondes ; pour discuter, il écrit donc sur votre calque.
+
 Ce que l'outil vérifie :
 
 - **La place** : si elle manque, `repondre` n'écrit rien. `dessiner`, lui, peut passer sur ce qui est écrit, pour entourer ou souligner.

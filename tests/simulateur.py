@@ -4,7 +4,7 @@ import struct
 import time
 from unittest.mock import patch
 
-from remarkable_ghost.appareil import barre, documents, ecran, selection, stylet
+from remarkable_ghost.appareil import barre, calques, documents, ecran, selection, stylet
 from remarkable_ghost.appareil.ecoute import Ecoute
 from remarkable_ghost.appareil.stylet import images_trait
 from remarkable_ghost.dialogue import Dialogue
@@ -32,7 +32,16 @@ class TabletteSimulee:
         self.bouton, self.genre, self.ouverte, self.menu = bouton, 1, False, False
         self.reglages = {i: [1, 0] for i in range(9)}
         self.lasso, self.menu_gomme = True, False
-        self.page, self.historique, self.encre = bytearray(b"\xff") * (LARGEUR * HAUTEUR), [], 0
+        self.calques, self.actif = [bytearray(b"\xff") * (LARGEUR * HAUTEUR)], 0      # de haut en bas
+        self.masques, self.menu_calques, self.historique, self.encre = set(), False, [], 0
+
+    @property
+    def page(self):
+        """Encre du calque actif."""
+        return self.calques[self.actif]
+
+    def noter(self):
+        self.historique.append(([bytearray(c) for c in self.calques], self.actif))
 
     def carre(self, g, x, y, r, valeur=0):
         for ligne in range(max(0, int(y) - r), min(HAUTEUR, int(y) + r + 1)):
@@ -44,7 +53,11 @@ class TabletteSimulee:
         return cases[:len(noms)]
 
     def capturer(self):
-        g = bytearray(self.page)
+        g, vide = bytearray(page_avec()), b"\xff" * LARGEUR
+        for c in (c for k, c in enumerate(self.calques) if k not in self.masques):
+            for i in range(0, len(g), LARGEUR):
+                if (ligne := c[i:i + LARGEUR]) != vide:
+                    g[i:i + LARGEUR] = ligne if g[i:i + LARGEUR] == vide else bytes(map(min, ligne, g[i:i + LARGEUR]))
         for k in range(90):
             self.carre(g, 56 + 19 * math.cos(k / 14), 56 + 19 * math.sin(k / 14), 1)
         if self.ouverte:
@@ -55,6 +68,8 @@ class TabletteSimulee:
                 self.carre(g, 38, 486, 2, 255)
             if self.menu_gomme:
                 self.carre(g, *barre.MODES_GOMME[self.lasso], 55)
+        if self.menu_calques:
+            self.dessiner_menu_calques(g)
         if self.menu:
             for y in range(112, 1180):
                 g[y * LARGEUR + 112:y * LARGEUR + 512] = b"\xff" * 400
@@ -63,6 +78,18 @@ class TabletteSimulee:
                 self.carre(g, *selection.CASES_EPAISSEURS[self.reglages[self.genre][0]], 55)
             self.carre(g, *self.cases()[self.reglages[self.genre][1]], 55)
         return bytes(g)
+
+    def dessiner_menu_calques(self, g):
+        n, fin = len(self.calques), calques.HAUT + calques.LIGNE * (len(self.calques) + 2)
+        for y in range(calques.HAUT, fin):
+            ligne, d = divmod(y - calques.HAUT, calques.LIGNE)
+            actif, debut = ligne == self.actif, y * LARGEUR
+            g[debut + 112:debut + 836] = b"\0\0" + (b"\0" if actif else b"\xff") * 720 + b"\0\0"
+            encre = b"\xff" if actif else b"\0"
+            if ligne < n and n > 1 and 40 <= d <= 72:
+                g[debut + calques.FLECHE] = encre[0]
+            if ligne < n and d == 48 and ligne not in self.masques:
+                g[debut + 160:debut + 176] = encre * 16
 
     def envoyer(self, images, delai=0):
         etat, trait = {}, []
@@ -85,12 +112,24 @@ class TabletteSimulee:
             self.ouverte = not self.ouverte
         elif appui and self.ouverte and x < 112:
             if pres(barre.ANNULER) and self.historique:
-                self.page = self.historique.pop()
+                self.calques, self.actif = self.historique.pop()
+            if pres(calques.BOUTON):
+                self.menu_calques = not self.menu_calques
             for nom, case in barre.BOUTONS.items():
                 if pres(case):
                     self.menu = nom == self.bouton == "stylo" and not self.menu
                     self.menu_gomme = nom == self.bouton == "gomme" and not self.menu_gomme
                     self.bouton = nom
+        elif appui and self.menu_calques:
+            ligne = int(y - calques.HAUT) // calques.LIGNE
+            assert 200 < x < 400, "hors du nom : œil, flèches ou corbeille"
+            self.noter()
+            if ligne < len(self.calques):
+                self.actif = ligne
+            else:
+                assert ligne == len(self.calques) + 1
+                self.calques.insert(0, bytearray(page_avec()))
+                self.actif = 0
         elif appui and self.menu_gomme:
             self.lasso = pres(barre.MODES_GOMME[1])
         elif appui and self.menu:
@@ -106,6 +145,7 @@ class TabletteSimulee:
             bout_gomme = self.bout == stylet.GOMME
             gomme = self.bouton == "gomme" or bout_gomme
             avant = bytearray(self.page)
+            self.noter()
             if gomme and self.lasso and not bout_gomme:
                 for y in range(HAUTEUR):
                     xs = sorted(a + (y - b) * (c - a) / (d - b) for (a, b), (c, d) in zip(trait, trait[1:] + trait[:1])
@@ -115,8 +155,8 @@ class TabletteSimulee:
                 trait = []
             for p in trait:
                 self.carre(self.page, *p, RAYON_GOMME if gomme else 3, 255 if gomme else self.encre)
-            if avant != self.page:
-                self.historique.append(avant)
+            if avant == self.page:
+                self.historique.pop()
 
 
 def brancher(test, bouton="stylo"):
@@ -126,6 +166,7 @@ def brancher(test, bouton="stylo"):
                                (d.ecoute, "demarrer", lambda: None),
                                (documents, "trouver", lambda c=None: {"id": "d", "visibleName": "T"}),
                                (documents, "affichage", lambda: documents.Affichage(True, "d")),
+                               (documents, "pages_recentes", lambda doc: []),
                                (documents, "exiger_affiche", lambda doc: None)]:
         p = patch.object(cible, nom, valeur)
         p.start()

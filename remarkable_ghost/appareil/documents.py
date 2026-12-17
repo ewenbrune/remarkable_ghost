@@ -80,6 +80,12 @@ def contenu(chemin: str) -> bytes:
     return executer(f"cat {BASE}/{chemin}")
 
 
+def pages_recentes(doc: dict, nombre: int = 8):
+    """Contenu des dernières pages modifiées, la plus récente d'abord."""
+    for chemin in executer(f"cd {BASE} && ls -t {doc['id']}/*.rm 2>/dev/null | sed -n 1,{nombre}p; true").decode().split():
+        yield contenu(chemin)
+
+
 def un_document_est_affiche() -> bool:
     """Faux seulement si le journal dit que rien n'est ouvert."""
     a = affichage()

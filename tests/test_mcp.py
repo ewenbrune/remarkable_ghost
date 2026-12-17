@@ -35,7 +35,7 @@ class Mcp(unittest.TestCase):
                 patch.object(dialogue.Dialogue, "attendre", return_value=None) as attendre:
             r = self.demander("tools/call", name="repondre", arguments={"message": "Oui", "attendre": 30})
         self.assertEqual(r["result"]["content"][0]["text"], "Réponse écrite dans « T ». Rien de nouveau pour l'instant.")
-        repondre.assert_called_once_with("Oui", None)
+        repondre.assert_called_once_with("Oui", None, False)
         attendre.assert_called_once_with(30, 2.5)
         for fonction, definition in mcp.OUTILS.values():
             parametres = fonction.__code__.co_varnames[1:fonction.__code__.co_argcount]

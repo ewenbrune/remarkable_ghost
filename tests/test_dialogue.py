@@ -2,10 +2,11 @@
 import unittest
 from unittest.mock import patch
 
-from remarkable_ghost.appareil import stylet
+from remarkable_ghost.appareil import calques, documents, stylet
 from remarkable_ghost.appareil.connexion import ErreurTablette
 from remarkable_ghost.appareil.stylet import images_trait
 from remarkable_ghost.geometrie import LARGEUR
+from remarkable_ghost.image.page_rm import Calque
 from remarkable_ghost.trace import mise_en_page
 
 from . import simulateur
@@ -182,3 +183,66 @@ class Outils(unittest.TestCase):
         for zone in ([[200, 200]], [[200, 200], [200, 300]], [[20, 200], [200, 300]], [[600, 20], [690, 60]], [[100, 100], [800, 200]]):
             with self.assertRaises(ValueError):
                 d.gommer([zone])
+
+
+class SurNotreCalque(unittest.TestCase):
+    LIGNE = [{"forme": "ligne", "points": [[300, 300], [400, 300]]}]
+
+    def preparer(self):
+        t, d = brancher(self)
+        t.carre(t.page, 400, 1000, 30)                          # écriture de l'utilisateur
+        d.lire()
+        return t, d
+
+    def encres(self, t, x, y):
+        return [c[y * LARGEUR + x] for c in t.calques]
+
+    def test_dessine_sur_un_nouveau_calque_puis_le_reprend(self):
+        t, d = self.preparer()
+        d.dessiner(self.LIGNE, mon_calque=True)
+        self.assertEqual((self.encres(t, 700, 600), t.actif), ([0, 255], 1))
+        d.dessiner([{"forme": "ligne", "points": [[300, 350], [400, 350]]}], mon_calque=True)
+        self.assertEqual((self.encres(t, 700, 700), t.actif), ([0, 255], 1))
+        self.assertFalse(t.ouverte or t.menu_calques)
+
+    def test_gommer_notre_calque_epargne_l_utilisateur(self):
+        t, d = self.preparer()
+        with self.assertRaisesRegex(ErreurTablette, "pas de calque"):
+            d.gommer([[[180, 480], [220, 520]]], mon_calque=True)
+        self.assertEqual(len(t.calques), 1)
+        d.dessiner([{"forme": "ligne", "points": [[150, 500], [250, 500]]}, *self.LIGNE], mon_calque=True)
+        d.gommer([[[140, 480], [260, 520]]], mon_calque=True)
+        self.assertEqual((self.encres(t, 400, 1000), self.encres(t, 700, 600), t.actif), ([255, 0], [0, 255], 1))
+
+    def test_annuler_rend_aussi_les_calques(self):
+        t, d = self.preparer()
+        depart = bytes(t.page)
+        d.repondre("Oui", mon_calque=True)
+        d.lire()
+        d.dessiner(self.LIGNE, mon_calque=True)
+        self.assertEqual(d.annuler()[:2], ("dessin", True))
+        self.assertEqual((len(t.calques), t.actif), (2, 1))
+        self.assertEqual(d.annuler()[:2], ("réponse", True))
+        self.assertEqual((t.calques, t.actif, t.historique), ([depart], 0, []))
+
+    def test_retrouve_notre_calque_dans_le_fichier(self):
+        t, d = self.preparer()
+        t.calques.insert(0, bytearray(b"\xff" * len(t.page)))
+        t.calques.insert(0, bytearray(b"\xff" * len(t.page)))
+        t.actif = 2
+        trait = [(-302.0, 1000.0)]
+        lus = [Calque(True, [], False), Calque(True, [trait], True), Calque(True, [trait], False)]
+        with patch.object(documents, "pages_recentes", lambda doc: [b""]), patch.object(calques, "lire_calques", lambda b: lus):
+            d.dessiner(self.LIGNE, mon_calque=True)
+            self.assertEqual((self.encres(t, 700, 600), t.actif), ([255, 0, 255], 2))
+            t.masques = {1}
+            d.lire()
+            with self.assertRaisesRegex(ErreurTablette, "masqué"):
+                d.dessiner(self.LIGNE, mon_calque=True)
+        self.assertEqual((len(t.calques), t.actif, t.menu_calques), (3, 2, False))
+
+    def test_revient_meme_apres_une_erreur(self):
+        t, d = self.preparer()
+        with patch.object(d, "_ecrire", side_effect=ErreurTablette("panne")), self.assertRaisesRegex(ErreurTablette, "panne"):
+            d.dessiner(self.LIGNE, mon_calque=True)
+        self.assertEqual((len(t.calques), t.actif, d.historique.actions), (2, 1, []))

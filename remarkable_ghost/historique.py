@@ -2,6 +2,8 @@
 from dataclasses import dataclass
 from typing import Any, Sequence
 
+from .appareil.barre import BarreOuverte
+from .appareil.calques import Menu, defaire_changement
 from .image.encre import ECART, assombri, identiques
 
 GARDEES = 5
@@ -17,6 +19,7 @@ class Action:
     bas: float | None                   # ecoute.bas avant l'action
     premier: list | None = None         # premier trait, tracé dans le vide ; None pour un effacement
     effaces: Sequence[int] = ()         # pixels dont l'encre est partie
+    calque: Menu | None = None          # état des calques avant de passer sur le nôtre, sinon None
 
     def defaite(self, gris) -> bool:
         """Vrai si la page est revenue à son état d'avant."""
@@ -24,11 +27,22 @@ class Action:
             return sum(gris[i] - self.avant[i] <= ECART for i in self.effaces) > 0.8 * len(self.effaces)
         return identiques(self.avant, gris) or not assombri(self.avant, gris, self.premier)
 
-    def annuler(self, barre) -> None:
-        """Annule par la barre d'outils, déjà ouverte.
+    def annuler(self) -> None:
+        """Annule par la barre d'outils.
 
-        La tablette annule du plus récent au plus ancien : tant que notre premier trait est là, la prochaine
-        annulation est la nôtre. Moitié par moitié, au cas où elle aurait compté moins de traits que nous.
+        Un changement de calque compte aussi pour une annulation : le retour, puis, à la fin, l'arrivée.
+        """
+        with BarreOuverte() as barre:
+            if self.calque:
+                barre.annuler(1)
+            self._annuler_traits(barre)
+        if self.calque:
+            defaire_changement(self.calque)
+
+    def _annuler_traits(self, barre):
+        """Annule du plus récent au plus ancien : tant que notre premier trait est là, la prochaine est à nous.
+
+        Moitié par moitié, au cas où la tablette aurait compté moins de traits que nous.
         """
         reste = self.traits
         while reste and (self.premier is None or not self.defaite(barre.gris)):

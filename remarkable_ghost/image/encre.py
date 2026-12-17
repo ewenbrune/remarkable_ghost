@@ -5,6 +5,7 @@ La barre d'outils peut s'ouvrir ou se fermer entre deux captures : sa zone est i
 from ..geometrie import COIN, HAUTEUR, LARGEUR, LARGEUR_BARRE
 
 NOIR = 60       # en dessous : encre ou texte ; le quadrillage est plus clair
+ENCRE_CLAIRE = 140  # encre grise ou surligneur ; un peu de quadrillage passe aussi
 ECART = 20      # éclaircissement d'un pixel dont l'encre est partie
 BRUIT = 24      # pixels de quadrillage que la tablette peut redessiner autrement après un effacement
 
@@ -57,6 +58,16 @@ def encre_autour(gris, dedans, dehors):
     x0, y0, x1, y1 = dehors
     return any(gris[y * LARGEUR + x] < NOIR and not _dans(x, y, dedans)
                for y in range(y0, y1) if occupee(gris, y, x0, x1) for x in range(x0, x1))
+
+
+def traits_visibles(gris, traits):
+    """Vrai si ces traits d'un fichier .rm sont bien à l'écran : c'est donc la page affichée, sans défilement."""
+    points = [(int(x + LARGEUR / 2), int(y)) for t in traits for x, y in t]
+    points = [(x, y) for x, y in points if 2 <= x < LARGEUR - 2 and 2 <= y < HAUTEUR - 2]
+    points = points[::max(1, len(points) // 400)]
+    sombres = sum(min(min(gris[(y + d) * LARGEUR + x - 2:(y + d) * LARGEUR + x + 3]) for d in (-2, 0, 2)) < ENCRE_CLAIRE
+                  for x, y in points)
+    return bool(points) and sombres >= 0.9 * len(points)
 
 
 def _dans(x, y, zone):

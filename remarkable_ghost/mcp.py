@@ -18,7 +18,8 @@ Les images montrent l'écran réel, texte imprimé compris : sers-t'en pour parl
 Réponses très courtes, une à trois lignes d'environ 40 caractères, surtout dans un livre où la place manque.
 Les explications longues vont dans la conversation. N'écris que si l'utilisateur a demandé à discuter
 sur la tablette.
-Pour corriger un exercice ou expliquer par un schéma, dessiner place des formes où tu veux.
+Pour corriger un exercice ou annoter un livre, dessiner place des formes où tu veux ; mets alors
+`mon_calque` = true, pour que l'utilisateur puisse masquer tes notes. Pas pour discuter : c'est plus lent.
 Si tu te trompes, annuler retire ta dernière action. Ne gomme l'écriture de l'utilisateur que s'il le demande."""
 
 

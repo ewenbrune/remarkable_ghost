@@ -24,7 +24,7 @@ Les imports vont seulement de haut en bas ; `tests/test_architecture.py` le vér
 | `mcp.py`, `cli.py` | Entrées : protocole MCP, ligne de commande |
 | `outils.py` | Outils MCP : description, schéma et appel de chacun, au même endroit |
 | `dialogue.py`, `historique.py` | Conversation : enchaîne vérification, action et contrôle ; annulation |
-| `appareil/` | Seule couche qui parle à la tablette : `connexion` (SSH), `documents`, `stylet`, `ecoute`, `ecran` (capture), `barre` (boutons), `selection` (choix du stylo) |
+| `appareil/` | Seule couche qui parle à la tablette : `connexion` (SSH), `documents`, `stylet`, `ecoute`, `ecran` (capture), `barre` (boutons), `selection` (choix du stylo), `calques` |
 | `trace/` | Calcul pur, texte et formes vers des traits : `alphabet`, `formes`, `mise_en_page` |
 | `image/` | Calcul pur : `encre` (analyse des captures), `page_rm` (fichiers `.rm`), `png` |
 | `geometrie.py` | Dimensions et zones de l'écran |
@@ -40,7 +40,8 @@ La tablette contient les vrais carnets de quelqu'un.
 1. Avant d'écrire : `Dialogue._preparer` (bon document à l'écran, stylet levé), puis `_page_inchangee` si les positions viennent d'une image.
 2. Après : contrôler à l'écran. Avec la gomme sélectionnée, un trait simulé **efface** ; d'où le premier trait dans une zone vide.
 3. Dans la barre d'outils, un seul appui puis un contrôle. Ne jamais toucher « Erase all strokes ».
-4. N'annuler que nos propres traits, et rendre à l'utilisateur l'outil qu'il avait.
+4. N'annuler que nos propres traits, et rendre à l'utilisateur l'outil et le calque qu'il avait.
+   Dans le menu des calques, ne toucher que les noms : chaque ligne a une corbeille.
 5. Pour un essai réel, prévenir l'utilisateur, vérifier que la page est vide, puis la remettre en état.
 6. Dépôt public : ne jamais y mettre carnet, capture, sauvegarde, clé, nom de document ou chemin personnel. Les essais vont dans `sorties/`, ignoré par Git.
 
@@ -57,6 +58,9 @@ Mesuré avec la version 3.29 ; à revérifier après une mise à jour.
 - **Bout gomme** (`stylet.GOMME`) : efface sur environ 29 pixels de chaque côté, davantage pour un trait large comme le surligneur ; d'où le contrôle de toute la page. Marche sans ouvrir la barre et quel que soit le réglage de la gomme. Il n'est reconnu qu'après 0,5 s de survol. Le lasso, lui, passe par la barre.
 - **Boutons latéraux** du stylet (331, 332) : ignorés. Aucun moyen connu de changer de stylo sans la barre.
 - **Annuler** retire un trait à la fois, ou une zone de lasso entière.
+- **Calques** : la gomme, le lasso et l'écriture n'agissent que sur le calque actif. Changer de calque ou en créer un compte pour une annulation. Un aller-retour prend environ 10 secondes.
+- **Notre calque** se reconnaît dans le fichier `.rm` : tous ses traits ont une pression qui monte puis plafonne sans redescendre (le pinceau a son propre critère). La page affichée se reconnaît en comparant les traits du fichier à l'écran ; si elle a défilé, on ne la reconnaît plus et un nouveau calque est créé.
+- **Calque annulé** : il reste dans le fichier, détaché de la racine.
 - **Défilement** : un glissement de doigt simulé ne fait pas défiler la page.
 - **BusyBox** : pas de `head -n` ; utiliser `sed -n 1p` ou `tail -n`.
 
