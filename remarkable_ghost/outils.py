@@ -77,8 +77,8 @@ def dessiner(d, formes, carnet=None):
     return f"Dessin tracé dans « {nom} ». Vérifie sur l'image qu'il est bien placé.", image
 
 
-@outil("Efface au lasso toute l'encre d'une ou plusieurs zones de la page affichée. Coupe net sur le contour : un trait à "
-       "cheval n'est effacé que dans la zone. " + REPERE + " Rester à x > 60. N'efface pas le texte imprimé. L'outil de "
+@outil("Efface toute l'encre d'une ou plusieurs zones de la page affichée. Coupe net sur le contour : un trait à "
+       "cheval n'est effacé que dans la zone. " + REPERE + " Rester à x > 60. Environ 4 s pour un petit rectangle isolé, 8 s sinon. N'efface pas le texte imprimé. L'outil de "
        "l'utilisateur est remis ensuite. Renvoie l'image du résultat.", requis=["zones"], destructif=True,
        zones={"type": "array", "minItems": 1, "maxItems": 20,
               "items": {"type": "array", "minItems": 2, "maxItems": 100, "items": POINT},

@@ -63,7 +63,7 @@ Demandez ensuite à Claude : « discutons sur la tablette ». Laissez le carnet 
 | `attendre_message` | Attend que vous ayez fini d'écrire |
 | `repondre` | Écrit dans une zone vide, si possible sous votre message, en plus petit s'il le faut |
 | `dessiner` | Lignes, flèches, rectangles, ellipses, courbes, texte à une position donnée |
-| `gommer` | Efface au lasso un rectangle ou une zone de forme libre |
+| `gommer` | Efface un rectangle ou une zone de forme libre : au bout gomme pour une petite zone isolée, au lasso sinon |
 | `annuler` | Retire la dernière action de Claude, jamais les vôtres |
 | `choisir_outil` | Type de stylo, épaisseur et couleur |
 

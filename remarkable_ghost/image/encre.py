@@ -6,6 +6,7 @@ from ..geometrie import COIN, HAUTEUR, LARGEUR, LARGEUR_BARRE
 
 NOIR = 60       # en dessous : encre ou texte ; le quadrillage est plus clair
 ECART = 20      # éclaircissement d'un pixel dont l'encre est partie
+BRUIT = 24      # pixels de quadrillage que la tablette peut redessiner autrement après un effacement
 
 
 def page_changee(avant, apres, pas=7):
@@ -30,16 +31,36 @@ def identiques(a, b, tolerance=60):
     return True
 
 
-def pixels_effaces(avant, apres, trait):
-    """Positions des pixels dont l'encre a disparu, dans le rectangle qui contient le trait."""
-    x0, x1 = (int(f(x for x, _ in trait)) for f in (min, max))
-    y0, y1 = (int(f(y for _, y in trait)) for f in (min, max))
+PAGE = (0, 0, LARGEUR, HAUTEUR)
+
+
+def boite(trait, marge=0):
+    """Rectangle (x0, y0, x1, y1) autour du trait, limité à l'écran, bornes x1 et y1 exclues."""
+    xs, ys = zip(*trait)
+    return (max(0, int(min(xs)) - marge), max(0, int(min(ys)) - marge),
+            min(LARGEUR, int(max(xs)) + marge + 1), min(HAUTEUR, int(max(ys)) + marge + 1))
+
+
+def pixels_effaces(avant, apres, zone, sauf=()):
+    """Positions des pixels dont l'encre a disparu dans une boîte, en dehors des boîtes `sauf`."""
+    x0, y0, x1, y1 = zone
     effaces = []
-    for y in range(y0, min(HAUTEUR, y1 + 1)):
-        i, j = y * LARGEUR + x0, y * LARGEUR + min(LARGEUR, x1 + 1)
+    for y in range(y0, y1):
+        i, j = y * LARGEUR + x0, y * LARGEUR + x1
         if avant[i:j] != apres[i:j]:
-            effaces += [k for k in range(i, j) if apres[k] - avant[k] > ECART]
-    return effaces if len(effaces) > 12 else []
+            effaces += [k for k in range(i, j) if apres[k] - avant[k] > ECART and not any(_dans(k % LARGEUR, y, s) for s in sauf)]
+    return effaces if len(effaces) > BRUIT else []
+
+
+def encre_autour(gris, dedans, dehors):
+    """Vrai s'il y a de l'encre foncée dans la boîte `dehors` mais pas dans `dedans`."""
+    x0, y0, x1, y1 = dehors
+    return any(gris[y * LARGEUR + x] < NOIR and not _dans(x, y, dedans)
+               for y in range(y0, y1) if occupee(gris, y, x0, x1) for x in range(x0, x1))
+
+
+def _dans(x, y, zone):
+    return zone[0] <= x < zone[2] and zone[1] <= y < zone[3]
 
 
 def _voisinage(trait, rayon):

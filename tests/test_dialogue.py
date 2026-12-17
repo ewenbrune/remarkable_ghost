@@ -8,6 +8,7 @@ from remarkable_ghost.appareil.stylet import images_trait
 from remarkable_ghost.geometrie import LARGEUR
 from remarkable_ghost.trace import mise_en_page
 
+from . import simulateur
 from .simulateur import brancher, ecrire
 
 
@@ -116,6 +117,46 @@ class Outils(unittest.TestCase):
         d.gommer([[[200, 280], [400, 320]]])
         self.assertEqual([d.annuler()[:2], d.annuler()[:2]], [("effacement", True), ("dessin", True)])
         self.assertEqual(set(t.page), {255})
+
+    def test_petite_zone_isolee_au_bout_gomme(self):
+        t, d = brancher(self)
+        for x in (400, 1000):
+            t.carre(t.page, x, 1000, 30)
+        d.lire()
+        with patch.object(stylet, "appuyer") as appuyer:
+            d.gommer([[[180, 480], [220, 520]]])
+        appuyer.assert_not_called()                             # barre d'outils jamais ouverte
+        self.assertEqual([t.page[1000 * LARGEUR + x] for x in (370, 400, 430, 1000)], [255, 255, 255, 0])
+        self.assertEqual(d.annuler()[:2], ("effacement", True))
+        self.assertEqual(t.page[1000 * LARGEUR + 400], 0)
+
+    def test_lasso_si_de_l_encre_est_trop_pres(self):
+        for encre in (0, 200):                                  # foncée : vue avant ; claire : vue après, puis annulée
+            with self.subTest(encre):
+                t, d = brancher(self)
+                t.carre(t.page, 400, 1000, 30)
+                t.carre(t.page, 400, 1048, 3, encre)
+                d.lire()
+                d.gommer([[[180, 480], [220, 520]]])
+                self.assertEqual([t.page[y * LARGEUR + 400] for y in (1000, 1048)], [255, encre])
+                self.assertEqual(len(d.historique.actions), 1)
+
+    def test_lasso_si_un_trait_large_est_mordu_de_loin(self):
+        t, d = brancher(self)
+        t.carre(t.page, 400, 1000, 30)
+        t.carre(t.page, 400, 1075, 3, 200)                      # hors de la bande regardée avant d'effacer
+        d.lire()
+        with patch.object(simulateur, "RAYON_GOMME", 60):
+            d.gommer([[[180, 480], [220, 520]]])
+        self.assertEqual([t.page[y * LARGEUR + 400] for y in (1000, 1075)], [255, 200])
+
+    def test_signale_une_annulation_incomplete(self):
+        t, d = brancher(self)
+        t.carre(t.page, 400, 1000, 30)
+        t.carre(t.page, 400, 1048, 3, 200)
+        d.lire()
+        with patch("remarkable_ghost.historique.Action.annuler"), self.assertRaisesRegex(ErreurTablette, "débordé"):
+            d.gommer([[[180, 480], [220, 520]]])
 
     def test_gommer_dans_le_vide(self):
         _, d = brancher(self)

@@ -54,6 +54,8 @@ Mesuré avec la version 3.29 ; à revérifier après une mise à jour.
 - **Fichiers `.rm`** : enregistrés toutes les 10 secondes environ, trop lent pour discuter. D'où la capture et l'écoute directe.
 - **Capture** : lue dans la mémoire de `xochitl`, dans la zone qui suit `/dev/fb0`. Elle contient de vraies couleurs ; on garde la composante la plus sombre, sinon le jaune est invisible.
 - **Barre d'outils** : le bouton actif est sur fond noir. Les positions sont dans `barre.py` et `selection.py`.
+- **Bout gomme** (`stylet.GOMME`) : efface sur environ 29 pixels de chaque côté, davantage pour un trait large comme le surligneur ; d'où le contrôle de toute la page. Marche sans ouvrir la barre et quel que soit le réglage de la gomme. Il n'est reconnu qu'après 0,5 s de survol. Le lasso, lui, passe par la barre.
+- **Boutons latéraux** du stylet (331, 332) : ignorés. Aucun moyen connu de changer de stylo sans la barre.
 - **Annuler** retire un trait à la fois, ou une zone de lasso entière.
 - **Défilement** : un glissement de doigt simulé ne fait pas défiler la page.
 - **BusyBox** : pas de `head -n` ; utiliser `sed -n 1p` ou `tail -n`.

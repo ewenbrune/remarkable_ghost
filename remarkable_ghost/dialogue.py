@@ -9,12 +9,12 @@ from .appareil import documents, ecran, selection, stylet
 from .appareil.barre import BarreOuverte, actif
 from .appareil.connexion import ErreurTablette
 from .appareil.ecoute import Ecoute
-from .geometrie import sous_la_barre
+from .geometrie import RAYON_GOMME, sous_la_barre
 from .historique import Action, Historique
-from .image.encre import assombri, page_changee, pixels_effaces, touche_encre
+from .image.encre import PAGE, assombri, boite, encre_autour, page_changee, pixels_effaces, touche_encre
 from .image.png import miniature
 from .trace import mise_en_page
-from .trace.formes import contour, tracer_formes
+from .trace.formes import balayage, contour, tracer_formes
 
 
 class Dialogue:
@@ -93,29 +93,61 @@ class Dialogue:
         return nom, self._montrer(action.apres)
 
     def gommer(self, zones, carnet=None):
-        """Efface au lasso des zones placées d'après la dernière image ; renvoie (nom, image du résultat)."""
+        """Efface des zones placées d'après la dernière image ; renvoie (nom, image du résultat)."""
         contours = [contour(z) for z in zones]
         if any(map(sous_la_barre, contours)):
             raise ValueError("zone sous la barre d'outils : rester à droite de x = 60 et loin du coin en haut à droite")
         nom = self._preparer(carnet)
-        avant = gris = self._page_inchangee()
-        effaces, faits = [], 0
-        try:
+        avant = self._page_inchangee()
+        if not self._gommer_vite(avant, contours, [balayage(z) for z in zones]):
             with BarreOuverte() as barre, barre.lasso():
-                for trait in contours:
-                    stylet.tracer([trait])
-                    time.sleep(0.5)
-                    apres = ecran.capturer()
-                    if partis := pixels_effaces(gris, apres, trait):
-                        effaces += partis
-                        faits += 1
-                    gris = apres
+                fait = self._effacer(ecran.capturer(), [boite(c) for c in contours],
+                                     lambda i: stylet.tracer([contours[i]]))
+            if not fait:
+                raise ErreurTablette("rien n'a été effacé : il n'y avait pas d'encre à ces endroits")
+        return nom, self._montrer(ecran.capturer())
+
+    def _gommer_vite(self, avant, contours, balayages):
+        """Efface au bout gomme, deux fois plus rapide que le lasso mais moins net ; dit si c'est fait.
+
+        Réservé aux petites zones isolées. L'encre claire ne se distingue pas du quadrillage, et un trait large
+        est mordu de plus loin : si de l'encre est partie ailleurs, on annule pour laisser faire le lasso.
+        """
+        if actif(avant) or None in balayages:
+            return False
+        dedans = [boite(c) for c in contours]
+        dehors = [boite(b, RAYON_GOMME + 3) for b in balayages]
+        if any(encre_autour(avant, i, o) for i, o in zip(dedans, dehors)):
+            return False
+        if not self._effacer(avant, [PAGE] * len(balayages), lambda i: stylet.gommer(balayages[i])):
+            return False
+        action = self.historique.actions[-1]
+        if not pixels_effaces(avant, action.apres, PAGE, sauf=dedans):
+            return True
+        with BarreOuverte() as barre:
+            action.annuler(barre)
+        if not action.defaite(ecran.capturer()):
+            raise ErreurTablette("le bout gomme a débordé et l'annulation n'a pas tout rétabli : "
+                                 "regarder avec lire_page et prévenir l'utilisateur")
+        self.historique.retirer()
+        return False
+
+    def _effacer(self, avant, boites, geste):
+        """Fait `geste(i)` pour chaque zone et note l'action ; dit si de l'encre est partie."""
+        gris, effaces, faits = avant, [], 0
+        try:
+            for i, zone in enumerate(boites):
+                geste(i)
+                time.sleep(0.5)
+                apres = ecran.capturer()
+                if partis := pixels_effaces(gris, apres, zone):
+                    effaces += partis
+                    faits += 1
+                gris = apres
         finally:
             if faits:
                 self._noter("effacement", avant, gris, faits, effaces=effaces)
-        if not faits:
-            raise ErreurTablette("rien n'a été effacé : il n'y avait pas d'encre à ces endroits")
-        return nom, self._montrer(ecran.capturer())
+        return faits > 0
 
     def annuler(self, carnet=None):
         """Annule notre dernière action, jamais un geste de l'utilisateur ; renvoie (action, complet, image)."""

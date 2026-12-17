@@ -1,9 +1,10 @@
 """Formes simples -> traits de stylet. Points donnés en pixels de l'image montrée à Claude."""
 import math
 
-from ..geometrie import COIN, ECHELLE, HAUTEUR, LARGEUR, PAS
+from ..geometrie import COIN, ECHELLE, HAUTEUR, LARGEUR, PAS, RAYON_GOMME
 from .alphabet import lisser, texte
 
+BALAYAGE_MAX = 3000                 # pixels ; au-delà, le lasso est aussi rapide que le bout gomme
 POSITIONS_MAX = 10000               # soit environ 20 secondes de tracé
 MINIMUM = {"ligne": 2, "fleche": 2, "rectangle": 2, "ellipse": 2, "courbe": 3, "texte": 1}
 
@@ -65,6 +66,22 @@ def contour(zone):
     if len({x for x, _ in trait}) < 2 or len({y for _, y in trait}) < 2:
         raise ValueError(f"zone sans surface : {zone}")
     return trait
+
+
+def balayage(zone):
+    """Zigzag du bout gomme qui couvre un rectangle, coins compris ; None si la zone demande le lasso."""
+    if len(zone) != 2:
+        return None
+    (x0, x1), (y0, y1) = (sorted(float(p[k]) * ECHELLE for p in zone) for k in (0, 1))
+    retrait = RAYON_GOMME * 0.6             # les coins restent à portée du rayon
+    dx, dy = min(retrait, (x1 - x0) / 2), min(retrait, (y1 - y0) / 2)
+    x0, x1, y0, y1 = x0 + dx, x1 - dx, y0 + dy, y1 - dy
+    n = math.ceil((y1 - y0) / (2 * retrait))
+    trait = []
+    for k in range(n + 1):
+        y = y0 + (y1 - y0) * k / max(1, n)
+        trait += [(x0, y), (x1, y)] if k % 2 == 0 else [(x1, y), (x0, y)]
+    return trait if sum(map(math.dist, trait, trait[1:])) <= BALAYAGE_MAX else None
 
 
 def tracer_formes(formes):

@@ -8,7 +8,7 @@ from remarkable_ghost.appareil import barre, documents, ecran, selection, stylet
 from remarkable_ghost.appareil.ecoute import Ecoute
 from remarkable_ghost.appareil.stylet import images_trait
 from remarkable_ghost.dialogue import Dialogue
-from remarkable_ghost.geometrie import HAUTEUR, LARGEUR
+from remarkable_ghost.geometrie import HAUTEUR, LARGEUR, RAYON_GOMME
 
 
 def page_avec(*bandes):
@@ -70,6 +70,8 @@ class TabletteSimulee:
             for k in range(7):
                 genre, code, valeur = struct.unpack_from("<HHi", image, k * 16 + 8)
                 etat[genre, code] = valeur
+                if genre == 1 and code in (stylet.POINTE, stylet.GOMME) and valeur:
+                    self.bout = code
             if etat[1, 330]:
                 trait.append((etat[3, 1] / 15725 * LARGEUR, (1 - etat[3, 0] / 20966) * HAUTEUR))
             elif trait:
@@ -101,9 +103,10 @@ class TabletteSimulee:
                     if pres(case):
                         self.reglages[self.genre][rang] = i
         else:
-            gomme = self.bouton == "gomme"
+            bout_gomme = self.bout == stylet.GOMME
+            gomme = self.bouton == "gomme" or bout_gomme
             avant = bytearray(self.page)
-            if gomme and self.lasso:
+            if gomme and self.lasso and not bout_gomme:
                 for y in range(HAUTEUR):
                     xs = sorted(a + (y - b) * (c - a) / (d - b) for (a, b), (c, d) in zip(trait, trait[1:] + trait[:1])
                                 if (b <= y) != (d <= y))
@@ -111,7 +114,7 @@ class TabletteSimulee:
                         self.page[y * LARGEUR + int(x0):y * LARGEUR + int(x1)] = b"\xff" * (int(x1) - int(x0))
                 trait = []
             for p in trait:
-                self.carre(self.page, *p, 20 if gomme else 3, 255 if gomme else self.encre)
+                self.carre(self.page, *p, RAYON_GOMME if gomme else 3, 255 if gomme else self.encre)
             if avant != self.page:
                 self.historique.append(avant)
 

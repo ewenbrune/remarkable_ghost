@@ -3,6 +3,7 @@ import math
 import unittest
 
 from remarkable_ghost.appareil.stylet import images_trait
+from remarkable_ghost.geometrie import RAYON_GOMME
 from remarkable_ghost.trace import formes, mise_en_page
 from remarkable_ghost.trace.alphabet import GLYPHES, annotations, texte
 
@@ -52,6 +53,22 @@ class Formes(unittest.TestCase):
         for points in ([[100, 100], [800, 100]], [[10, 10], [200, 200]], [[100, 100], [600, 900]] * 60):
             with self.assertRaises(ValueError):
                 formes.tracer_formes([{"forme": "ligne", "points": points}])
+
+
+class Balayage(unittest.TestCase):
+    def test_couvre_toute_la_zone(self):
+        for zone in ([[100, 100], [200, 160]], [[200, 130], [100, 100]], [[100, 100], [110, 105]]):
+            trait = formes.balayage(zone)
+            points = [(a[0] + (b[0] - a[0]) * k / 50, a[1] + (b[1] - a[1]) * k / 50)
+                      for a, b in zip(trait, trait[1:]) for k in range(51)]
+            (x0, x1), (y0, y1) = (sorted(2 * p[k] for p in zone) for k in (0, 1))
+            for x in range(x0, x1 + 1, 5):
+                for y in range(y0, y1 + 1, 5):
+                    self.assertLess(min(math.dist((x, y), p) for p in points), RAYON_GOMME)
+
+    def test_laisse_les_grandes_zones_et_les_contours_au_lasso(self):
+        self.assertIsNone(formes.balayage([[70, 100], [600, 800]]))
+        self.assertIsNone(formes.balayage([[100, 100], [200, 100], [100, 200]]))
 
 
 class MiseEnPage(unittest.TestCase):
