@@ -68,17 +68,17 @@ def fleche(gris, bas=None) -> list:
     return texte(SIGNE, GAUCHE_SIGNE, place.y, place.corps)
 
 
-def couper(message, corps):
-    """Découpe en lignes qui tiennent dans la largeur de l'écran."""
+def couper(message, corps, place=DROITE - GAUCHE):
+    """Découpe en lignes de `place` pixels au plus ; par défaut, la largeur de l'écran."""
     lignes = []
     for paragraphe in message.strip().splitlines():
         ligne = ""
         for mot in paragraphe.split():
             essai = f"{ligne} {mot}".strip()
-            if ligne and largeur(essai, corps) > DROITE - GAUCHE:
+            if ligne and largeur(essai, corps) > place:
                 lignes.append(ligne)
                 essai = mot
-            if largeur(essai, corps) > DROITE - GAUCHE:
+            if largeur(essai, corps) > place:
                 raise ValueError(f"mot trop long pour une ligne : {mot}")
             ligne = essai
         if ligne:

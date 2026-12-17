@@ -20,7 +20,7 @@ class Mcp(unittest.TestCase):
         r = self.demander("initialize", protocolVersion="2025-03-26")
         self.assertEqual(r["result"]["protocolVersion"], "2025-03-26")
         noms = [o["name"] for o in self.demander("tools/list")["result"]["tools"]]
-        self.assertEqual(noms, ["lire_page", "attendre_message", "repondre", "dessiner", "gommer", "annuler", "choisir_outil",
+        self.assertEqual(noms, ["lire_page", "attendre_message", "repondre", "bulle", "dessiner", "gommer", "annuler", "choisir_outil",
                                 "deplacer_vue"])
         self.assertIn("error", self.demander("inconnue"))
 

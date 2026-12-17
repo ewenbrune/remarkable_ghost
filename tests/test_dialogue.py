@@ -3,7 +3,7 @@ import unittest
 from functools import partial
 from unittest.mock import patch
 
-from remarkable_ghost.appareil import calques, documents, stylet
+from remarkable_ghost.appareil import bulle, calques, documents, stylet
 from remarkable_ghost.appareil.connexion import ErreurTablette
 from remarkable_ghost.appareil.stylet import images_trait
 from remarkable_ghost.geometrie import LARGEUR
@@ -336,6 +336,45 @@ class Vue(unittest.TestCase):
         self.assertEqual(t.descente, 600)
         d.deplacer_vue("normale")
         self.assertEqual((t.descente, t.zoom, t.page[1000 * LARGEUR + 400]), (0, False, 0))
+
+
+class BulleParDessus(unittest.TestCase):
+    def test_s_affiche_sans_rien_ecrire_puis_s_efface(self):
+        for pdf in (False, True):
+            t, d = brancher(self, pdf=pdf)
+            d.lire()
+            page = t.capturer()
+            d.montrer_bulle("Bonjour !")
+            self.assertEqual((d.bulle, t.historique, t.ouverte), (t.surimpression, [], False))
+            self.assertNotEqual(t.capturer(), page)
+            d.dessiner([{"forme": "ligne", "points": [[300, 800], [400, 800]]}])     # la bulle est rangée avant
+            self.assertIsNone(t.surimpression or d.bulle)
+            self.assertEqual(len(t.historique), 1)
+
+    def test_recommence_s_il_manque_un_bout(self):
+        t, d = brancher(self)
+        t.bulles_ratees = 2
+        d.montrer_bulle("Bonjour !")
+        self.assertEqual(t.surimpression, d.bulle)
+        t.bulles_ratees = 9
+        with self.assertRaisesRegex(ErreurTablette, "repondre"):
+            d.montrer_bulle("Bonsoir !")
+        self.assertIsNone(t.surimpression or d.bulle)
+
+    def test_n_efface_rien_si_l_utilisateur_a_tourne_la_page(self):
+        t, d = brancher(self)
+        d.montrer_bulle("Bonjour !")
+        t.surimpression = None
+        with patch.object(bulle, "effacer", lambda: self.fail("inutile")):
+            d.repondre("Oui")
+        self.assertIsNone(d.bulle)
+
+    def test_pas_de_fleche_apres_une_bulle(self):
+        t, d = brancher(self)
+        d.montrer_bulle("Oui ou non ?")
+        with patch.object(d.ecoute, "prendre_message", lambda silence: True):
+            self.assertTrue(d.attendre(5))
+        self.assertEqual(t.historique, [])
 
 
 class AnnulerAuLasso(unittest.TestCase):

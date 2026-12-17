@@ -15,7 +15,7 @@ OCTETS = LARGEUR * HAUTEUR * 4
 _adresse = None
 
 
-def _memoire(adresse: int, octets: int) -> bytes:
+def memoire(adresse: int, octets: int) -> bytes:
     return gzip.decompress(executer(
         "P=$(pidof xochitl | cut -d' ' -f1); "
         f"dd if=/proc/$P/mem bs={PAGE} skip={adresse // PAGE} count={-(-octets // PAGE)} 2>/dev/null | gzip -1"))
@@ -35,7 +35,7 @@ def _chercher() -> int:
     if apres < len(zones):
         adresse, fin = (int(v, 16) for v in zones[apres].split()[0].split("-"))
         while adresse < fin:
-            taille = _taille_bloc(_memoire(adresse, PAGE))
+            taille = _taille_bloc(memoire(adresse, PAGE))
             if _est_un_ecran(taille):
                 return adresse
             if taille < PAGE:
@@ -50,11 +50,17 @@ def capturer() -> bytes:
     for _ in range(2):
         if _adresse is None:
             _adresse = _chercher()
-        donnees = _memoire(_adresse, OCTETS + 8)
+        donnees = memoire(_adresse, OCTETS + 8)
         if _est_un_ecran(_taille_bloc(donnees)) and len(donnees) >= OCTETS + 8:
             return _gris(donnees[8:OCTETS + 8])     # après l'en-tête de 8 octets
         _adresse = None                             # l'interface a redémarré ou déplacé son image
     raise ErreurTablette("capture de l'écran impossible")
+
+
+def adresse() -> int:
+    """Adresse du bloc de l'image, en-tête compris, vérifiée par une nouvelle capture."""
+    capturer()
+    return _adresse
 
 
 def _gris(pixels: bytes) -> bytes:

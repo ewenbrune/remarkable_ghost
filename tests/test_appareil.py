@@ -92,7 +92,7 @@ class Ecran(unittest.TestCase):
         memoire = petit + image
         with patch.object(ecran, "_adresse", None), \
                 patch.object(ecran, "executer", return_value=b"10000-20000 rw-s 0 /dev/fb0\n20000-2000000 rw-p 0\n"), \
-                patch.object(ecran, "_memoire", lambda a, n: memoire[a - 0x20000:a - 0x20000 + n]):
+                patch.object(ecran, "memoire", lambda a, n: memoire[a - 0x20000:a - 0x20000 + n]):
             self.assertEqual(ecran.capturer(), b"\x01" * (LARGEUR * HAUTEUR))
 
 

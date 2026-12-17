@@ -6,7 +6,7 @@ Lire et annoter un carnet **reMarkable 2** depuis un PC, par SSH.
 - **Tracer** : écrit du texte, des coches et des soulignements sur la page affichée, en simulant le stylet. Les traits s'effacent à la gomme, comme les autres.
 - **Discuter** : un serveur MCP permet à Claude de lire ce que vous écrivez et de répondre en dessous.
 
-Pour Linux, avec Python 3.10 ou plus récent et `ssh`, sans autre dépendance. Essayé sous WSL2 (Ubuntu 24.04) avec une reMarkable 2 branchée en USB et des pages au format `.rm` version 6.
+Pour Linux, avec Python 3.10 ou plus récent et `ssh`, sans autre dépendance. Les bulles demandent aussi Go, pour compiler un petit programme au premier usage. Essayé sous WSL2 (Ubuntu 24.04) avec une reMarkable 2 branchée en USB et des pages au format `.rm` version 6.
 
 L'idée d'écrire sur la page vient de [ghostwriter](https://github.com/awwaiid/ghostwriter).
 
@@ -62,6 +62,7 @@ Demandez ensuite à Claude : « discutons sur la tablette ». Laissez le carnet 
 | `lire_page` | Montre l'écran à Claude, texte imprimé d'un livre compris |
 | `attendre_message` | Attend que vous ayez fini d'écrire |
 | `repondre` | Écrit dans une zone vide, si possible sous votre message, en plus petit s'il le faut |
+| `bulle` | Affiche un court message par-dessus la page, sans rien écrire dans le document |
 | `dessiner` | Lignes, flèches, rectangles, ellipses, courbes, texte à une position donnée |
 | `gommer` | Efface un rectangle ou une zone de forme libre : au bout gomme pour une petite zone isolée, au lasso sinon |
 | `annuler` | Retire la dernière action de Claude, jamais les vôtres |
@@ -70,13 +71,15 @@ Demandez ensuite à Claude : « discutons sur la tablette ». Laissez le carnet 
 
 **Calques** : `repondre`, `dessiner` et `gommer` peuvent travailler sur un calque réservé à Claude. Demandez par exemple « annote sur ton calque ». Vos traits ne risquent rien, et vous masquez ou supprimez ses notes depuis le menu des calques. Claude revient toujours au vôtre, ce qui ajoute environ 10 secondes ; pour discuter, il écrit donc sur votre calque.
 
+**Bulles** : pratiques dans un PDF, où la place manque. Demandez par exemple « réponds dans une bulle ». Elle apparaît à gauche, vers le milieu, en 7 à 15 secondes, et peut cacher du texte. Elle disparaît quand vous tournez la page, quand Claude agit sur la page, ou quand vous ouvrez puis fermez le menu des calques. Pour l'afficher, l'outil copie un petit programme ([`bulle.go`](remarkable_ghost/tablette/bulle.go)) dans `/tmp` sur la tablette, vidé à chaque redémarrage, et modifie un instant l'image de l'écran en mémoire. Il contrôle ensuite ce qui est affiché. Si la version du logiciel n'est pas reconnue, il refuse.
+
 Ce que l'outil vérifie :
 
 - **La place** : si elle manque sous votre message, `repondre` fait défiler la page dans un carnet. Dans un PDF, il cherche plus haut ; s'il n'y a rien, il n'écrit pas. `dessiner`, lui, peut passer sur ce qui est écrit, pour entourer ou souligner.
 - **La page** : si elle a bougé depuis la dernière image, il refuse de dessiner ou de gommer.
 - **Votre outil** : si la gomme est restée sélectionnée, il repasse au stylo. S'il change d'outil pour écrire ou gommer, il remet le vôtre ensuite.
 
-La barre d'outils de la tablette doit être à gauche. La capture d'écran et les boutons ont été relevés avec la version 3.29 : une mise à jour peut les casser. Si la barre n'est pas reconnue, rien n'est touché. La capture lit la mémoire de l'interface, sans la modifier.
+La barre d'outils de la tablette doit être à gauche. La capture d'écran et les boutons ont été relevés avec la version 3.29 : une mise à jour peut les casser. Si la barre n'est pas reconnue, rien n'est touché. La capture lit la mémoire de l'interface, sans la modifier ; seules les bulles y écrivent.
 
 ### Annotations
 

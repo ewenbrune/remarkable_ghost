@@ -1,4 +1,4 @@
-"""Conversation à l'écran : lire, attendre un message, répondre, dessiner, gommer, annuler.
+"""Conversation à l'écran : lire, attendre un message, répondre, montrer une bulle, dessiner, gommer, annuler.
 
 Le stylet est écouté en direct pour savoir quand l'utilisateur a fini d'écrire ; une capture montre alors
 l'écran tel qu'il est, texte imprimé compris. Règle commune : vérifier avant d'agir, contrôler après.
@@ -6,17 +6,18 @@ l'écran tel qu'il est, texte imprimé compris. Règle commune : vérifier avant
 import time
 from contextlib import contextmanager
 
-from .appareil import documents, ecran, selection, stylet, vue
+from .appareil import bulle, documents, ecran, selection, stylet, vue
 from .appareil.barre import BarreOuverte, actif
 from .appareil.calques import Calques
 from .appareil.connexion import ErreurTablette
 from .appareil.ecoute import Ecoute
-from .geometrie import ECHELLE, RAYON_GOMME, sous_la_barre
+from .geometrie import ECHELLE, LARGEUR, RAYON_GOMME, sous_la_barre
 from .historique import Action, Historique
 from .image.encre import (PAGE, aplat_efface, assombri, boite, descente_entre, encre_autour, page_changee,
                           pixels_effaces, touche_encre)
 from .image.png import miniature
 from .trace import mise_en_page
+from .trace.bulle import composer
 from .trace.formes import balayage, contour, tracer_formes
 
 
@@ -28,6 +29,7 @@ class Dialogue:
         self.historique = Historique()
         self.vu = None                      # dernière capture montrée à Claude
         self.avant_zoom = None              # (capture, bas) avant notre zoom, sinon None
+        self.bulle = None                   # (bulle, zone) affichée par-dessus la page, sinon None
 
     # --- Lire
 
@@ -39,7 +41,8 @@ class Dialogue:
     def attendre(self, delai=120, silence=2.5):
         """Attend que l'utilisateur écrive puis s'arrête ; renvoie l'image de l'écran, ou None.
 
-        Une flèche dans la marge lui montre aussitôt que son message est lu.
+        Une flèche dans la marge lui montre aussitôt que son message est lu, sauf s'il répond à une bulle :
+        on ne veut alors rien écrire dans son document.
         """
         self.rendre_vue()
         self.rendre_outil()
@@ -49,7 +52,8 @@ class Dialogue:
             # Sans document ouvert, ce sont des appuis dans la liste des documents.
             if self.ecoute.prendre_message(silence) and documents.un_document_est_affiche():
                 gris = ecran.capturer()
-                self._signaler(gris)
+                if self.bulle is None:
+                    self._signaler(gris)
                 return self._montrer(gris)
             if time.monotonic() >= fin:
                 return None
@@ -60,8 +64,8 @@ class Dialogue:
     def repondre(self, message, carnet=None, mon_calque=False):
         """Écrit `message` dans une zone vide, de préférence sous le dernier message.
 
-        Faute de place dessous, descend dans un carnet ; ailleurs, écrit plus haut. Renvoie (nom du document, « dessous », « dessus »
-        ou « plus bas »).
+        Faute de place dessous, descend dans un carnet ; ailleurs, écrit plus haut. Renvoie (nom du document,
+        « dessous », « dessus » ou « plus bas »).
         """
         mise_en_page.verifier(message)
         doc = self._preparer(carnet)
@@ -84,6 +88,30 @@ class Dialogue:
             self._noter("réponse", avant, apres, len(traits), premier=traits[0], zone=_zone(traits))
             self.ecoute.bas = place.bas
         return doc["visibleName"], position
+
+    def montrer_bulle(self, message, carnet=None):
+        """Affiche `message` par-dessus la page, sans rien écrire dans le document ; renvoie (nom, image)."""
+        dessin = composer(message)
+        doc = self._preparer(carnet, garder_bulle=True)
+        self.rendre_vue()
+        self.rendre_outil()                 # avant, car le menu du stylo effacerait la bulle
+        self.bulle = None                   # une nouvelle bulle remplace la précédente
+        self.bulle = dessin, bulle.montrer(dessin)
+        return doc["visibleName"], self._montrer(ecran.capturer())
+
+    def ranger_bulle(self):
+        """Efface la bulle si elle est encore là : elle fausserait les captures, et cache peut-être du texte."""
+        if self.bulle is None:
+            return
+        dessin, (x0, y0, x1, y1) = self.bulle
+        if bulle.presente(ecran.capturer(), *self.bulle):
+            bulle.effacer()
+            if self.vu is not None:         # la dernière image montrée à Claude reste juste, la bulle en moins
+                vu, gris = bytearray(self.vu), ecran.capturer()
+                for i in range(y0 * LARGEUR, y1 * LARGEUR, LARGEUR):
+                    vu[i + x0:i + x1] = gris[i + x0:i + x1]
+                self.vu = bytes(vu)
+        self.bulle = None
 
     def _descendre(self, avant, message):
         """Fait défiler une page pleine ; renvoie (capture, place trouvée). Sans place, remet la page où elle était."""
@@ -304,12 +332,14 @@ class Dialogue:
 
     # --- Vérifications
 
-    def _preparer(self, carnet):
+    def _preparer(self, carnet, garder_bulle=False):
         """Vérifie que le bon document est à l'écran et le stylet levé ; renvoie le document."""
         self.ecoute.demarrer()
         doc = documents.trouver(carnet)
         documents.exiger_affiche(doc)
         self.ecoute.attendre_stylet_leve()
+        if not garder_bulle:
+            self.ranger_bulle()
         return doc
 
     def _page_inchangee(self):

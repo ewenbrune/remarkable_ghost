@@ -66,6 +66,24 @@ def repondre(d, message, attendre=0, mon_calque=False, carnet=None):
     return f"{texte} {suite}", image
 
 
+@outil("Affiche un court message dans une bulle, par-dessus la page et sans rien écrire dans le document. Elle apparaît à "
+       "gauche vers le milieu, peut cacher du texte, et disparaît quand l'utilisateur tourne la page ou que tu agis sur la "
+       "page. À choisir dans un livre ou un PDF, où la place manque, ou si l'utilisateur ne veut pas de traces. Six lignes "
+       "d'environ 33 caractères au plus, mêmes caractères que repondre. Prend 6 à 15 s. Avec `attendre`, renvoie ensuite "
+       "l'image du message suivant.", requis=["message"],
+       message={"type": "string", "description": "Texte ; les retours à la ligne sont conservés."},
+       attendre={"type": "integer", "minimum": 0, "maximum": 600, "default": 0,
+                 "description": "Ensuite, secondes d'attente du message suivant. 300 pour discuter."},
+       carnet=CARNET)
+def bulle(d, message, attendre=0, carnet=None):
+    nom, image = d.montrer_bulle(message, carnet)
+    texte = f"Bulle affichée sur « {nom} »."
+    if not attendre:
+        return texte, image
+    suite, image = attendre_message(d, attendre)
+    return f"{texte} {suite}", image
+
+
 @outil("Dessine au stylet sur la page affichée : entourer, souligner, relier, faire un schéma ou une courbe. " + REPERE
        + " Peut recouvrir ce qui est écrit : viser avec soin ; au moins un trait doit passer dans le vide. Renvoie l'image du "
        "résultat, à vérifier.", requis=["formes"],

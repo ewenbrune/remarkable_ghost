@@ -11,7 +11,7 @@ python3 -m remarkable_ghost tracer exemples/essai.json --apercu sorties/essai.pn
 python3 -m remarkable_ghost.mcp              # serveur MCP sur stdio
 ```
 
-- Python 3.10 ou plus récent, **bibliothèque standard seulement**.
+- Python 3.10 ou plus récent, **bibliothèque standard seulement**. Seule exception : `tablette/bulle.go`, compilé à la demande, car recopier des pixels depuis le PC est trop lent. Pas de binaire dans le dépôt.
 - Tout tourne sous Linux. Depuis Windows, passer par WSL (`wsl.exe -e python3 …`), jamais par `ssh.exe` ni PowerShell.
 - Un serveur MCP déjà lancé garde l'ancien code : relancer le client après une modification.
 
@@ -24,9 +24,10 @@ Les imports vont seulement de haut en bas ; `tests/test_architecture.py` le vér
 | `mcp.py`, `cli.py` | Entrées : protocole MCP, ligne de commande |
 | `outils.py` | Outils MCP : description, schéma et appel de chacun, au même endroit |
 | `dialogue.py`, `historique.py` | Conversation : enchaîne vérification, action et contrôle ; annulation |
-| `appareil/` | Seule couche qui parle à la tablette : `connexion` (SSH), `documents`, `stylet`, `ecoute`, `ecran` (capture), `barre` (boutons), `selection` (choix du stylo), `calques`, `doigts` (gestes), `vue` (défilement et zoom) |
-| `trace/` | Calcul pur, texte et formes vers des traits : `alphabet`, `formes`, `mise_en_page` |
+| `appareil/` | Seule couche qui parle à la tablette : `connexion` (SSH), `documents`, `stylet`, `ecoute`, `ecran` (capture), `barre` (boutons), `selection` (choix du stylo), `calques`, `doigts` (gestes), `vue` (défilement et zoom), `bulle` (message par-dessus la page) |
+| `trace/` | Calcul pur, texte et formes vers des traits : `alphabet`, `formes`, `mise_en_page`, `bulle` |
 | `image/` | Calcul pur : `encre` (analyse des captures), `page_rm` (fichiers `.rm`), `png` |
+| `tablette/` | Programme Go qui tourne sur la tablette, pour les bulles |
 | `geometrie.py` | Dimensions et zones de l'écran |
 
 - **Trait** : liste de points `(x, y)` en pixels d'écran, 1404 × 1872. Seuls les arguments de `dessiner` et `gommer` sont en pixels de l'image réduite de moitié ; `trace/formes.py` convertit.
@@ -43,7 +44,8 @@ La tablette contient les vrais carnets de quelqu'un.
 4. N'annuler que nos propres traits, et rendre à l'utilisateur l'outil et le calque qu'il avait.
    Dans le menu des calques, ne toucher que les noms : chaque ligne a une corbeille.
 5. Pour un essai réel, prévenir l'utilisateur, vérifier que la page est vide, puis la remettre en état.
-6. Dépôt public : ne jamais y mettre carnet, capture, sauvegarde, clé, nom de document ou chemin personnel. Les essais vont dans `sorties/`, ignoré par Git.
+6. En mémoire, n'écrire que des pixels, dans l'image dont on vient de vérifier l'en-tête. Ne pas injecter de code dans `xochitl`.
+7. Dépôt public : ne jamais y mettre carnet, capture, sauvegarde, clé, nom de document ou chemin personnel. Les essais vont dans `sorties/`, ignoré par Git.
 
 ## Ce que la tablette nous a appris
 
@@ -66,6 +68,8 @@ Mesuré avec la version 3.29 ; à revérifier après une mise à jour.
 - **Carnet** : la page descend jusqu'à environ 1500 pixels sous son contenu.
 - **PDF** : la page ne s'agrandit pas, il n'y a que ses marges. La barre n'a pas de bouton « texte » : tout ce qui le suit est 112 pixels plus haut, menus compris (`barre.decalage`). Viser les calques comme dans un carnet touche « annuler ». Les traits du fichier `.rm` sont à la taille d'origine de la page, réduite à l'écran (0,705 pour un PDF A4).
 - **Wi-Fi** : `rm-ssh-over-wlan on` (commande officielle) ouvre SSH sur `wlan0`. `connexion.py` choisit l'USB puis le Wi-Fi, et exige dans les deux cas la même clé d'hôte (`HostKeyAlias`). Mesuré : 62 ms par commande contre 48 en USB, 484 ms par capture contre 473. Ne jamais activer ce réglage sans l'accord de l'utilisateur.
+- **Affichage** : l'écran à encre ne redessine que les zones signalées par l'interface. Écrire dans l'image capturée ne suffit donc pas. L'image réellement affichée est dans un autre bloc de mémoire (`bulle._noirs_affiches`) : 1880 × 1404, tournée, 2 octets par pixel, de 0 (noir) à 30 (blanc).
+- **Bulle** : fermer le menu des calques redessine sa zone ; en y recopiant la bulle en boucle (560 fois par seconde), l'écran la prend pour la page. Il manque parfois un bout, d'où le contrôle et les reprises. Une boucle de `dd`, à 25 ms par tour, était trop lente.
 - **BusyBox** : pas de `head -n` ; utiliser `sed -n 1p` ou `tail -n`.
 
 ## Style

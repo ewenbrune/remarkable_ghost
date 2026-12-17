@@ -4,7 +4,7 @@ import unittest
 
 from remarkable_ghost.appareil.stylet import images_trait
 from remarkable_ghost.geometrie import RAYON_GOMME
-from remarkable_ghost.trace import formes, mise_en_page
+from remarkable_ghost.trace import bulle, formes, mise_en_page
 from remarkable_ghost.trace.alphabet import GLYPHES, annotations, texte
 
 from .simulateur import page_avec
@@ -99,3 +99,17 @@ class MiseEnPage(unittest.TestCase):
         attendu = mise_en_page.chercher_place(g, "Oui").y
         self.assertTrue(attendu - 45 < min(ys) and max(ys) <= attendu)
         self.assertEqual(mise_en_page.fleche(page_avec((0, 1872))), [])
+
+
+class Bulle(unittest.TestCase):
+    def test_tient_dans_son_cadre(self):
+        petite, grande = bulle.composer("Oui"), bulle.composer("une phrase assez longue pour prendre " * 3)
+        self.assertLess(petite.hauteur, grande.hauteur)
+        for b in (petite, grande):
+            self.assertEqual(len(b.gris), b.largeur * b.hauteur)
+            self.assertLessEqual(b.hauteur, bulle.HAUTEUR_MAX)
+            for y in range(bulle.BORD, b.hauteur - bulle.BORD):         # rien ne touche le bord
+                ligne = b.gris[y * b.largeur:(y + 1) * b.largeur]
+                self.assertEqual(set(ligne[bulle.BORD:12] + ligne[-12:-bulle.BORD]), {255})
+        with self.assertRaisesRegex(ValueError, "trop long"):
+            bulle.composer("une phrase assez longue pour prendre " * 8)
