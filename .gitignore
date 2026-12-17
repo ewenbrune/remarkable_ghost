@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+
+# Données personnelles : pages lues, sauvegardes, clés
+sorties/
+pages/
+*.rm
+*.rmdoc
+*.tar
+*.pdf
+remarkable_zk*

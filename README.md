@@ -1,0 +1,72 @@
+# remarkable_ghost
+
+Lire et annoter un carnet **reMarkable 2** depuis un PC, par SSH.
+
+- **Lire** : récupère la dernière page modifiée d'un carnet et la convertit en PNG, même si elle dépasse l'écran.
+- **Tracer** : écrit du texte, des coches et des soulignements sur la page affichée, en simulant le stylet. Les traits s'effacent à la gomme, comme les autres.
+
+Python 3.10 ou plus récent, sans dépendance. Essayé sous WSL2 (Ubuntu 24.04) avec une reMarkable 2 branchée en USB et des pages au format `.rm` version 6.
+
+L'idée d'écrire sur la page vient de [ghostwriter](https://github.com/awwaiid/ghostwriter).
+
+## Avant de commencer
+
+1. **Sauvegardez vos carnets.** L'outil a un accès `root` à la tablette.
+2. Créez une clé SSH et installez-la sur la tablette. Le mot de passe se trouve dans les réglages de la tablette, vers Aide → « Copyrights and licenses ».
+
+   ```sh
+   ssh-keygen -t ed25519 -f ~/.ssh/remarkable_zk
+   ssh root@10.11.99.1 'mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys' < ~/.ssh/remarkable_zk.pub
+   ```
+
+Une clé sans phrase de passe donne accès à toute la tablette à quiconque peut la lire.
+
+## Utilisation
+
+```sh
+# Lire la dernière page modifiée d'un carnet
+python3 -m remarkable_ghost lire --carnet "Mon carnet" --sortie sorties/page.png
+
+# Voir le résultat sur le PC, sans toucher à la tablette
+python3 -m remarkable_ghost tracer exemples/essai.json --apercu sorties/essai.png
+
+# Tracer sur la page affichée
+python3 -m remarkable_ghost tracer exemples/essai.json --carnet "Mon carnet"
+```
+
+### Annotations
+
+Une liste JSON. Les positions sont en pixels d'écran : 1404 × 1872, origine en haut à gauche.
+
+| Annotation | Effet |
+|---|---|
+| `{"texte": "7w + 8", "x": 600, "y": 1290, "hauteur": 50}` | Texte ; `y` est la ligne de base, `hauteur` est facultative |
+| `{"coche": [500, 1290]}` | ✓ |
+| `{"souligne": [600, 1010, 1320]}` | Trait horizontal de x = 600 à 1010, à y = 1320 |
+| `{"trait": [[100, 100], [200, 150]]}` | Ligne brisée libre |
+
+L'alphabet couvre les chiffres, les lettres latines, les accents français et quelques symboles mathématiques. Il se complète dans `remarkable_ghost/alphabet.py`.
+
+### Configuration
+
+| Variable | Valeur par défaut |
+|---|---|
+| `REMARKABLE_HOTE` | `root@10.11.99.1` |
+| `REMARKABLE_CLE` | `~/.ssh/remarkable_zk` |
+| `REMARKABLE_SSH` | `ssh.exe` s'il est disponible (WSL), sinon `ssh` |
+
+## Limites
+
+- **Les traits vont sur ce qui est affiché.** L'outil vérifie que le carnet demandé est le dernier ouvert, mais pas qu'il est encore à l'écran, ni sur quelle page. Restez sur la bonne page, stylet levé.
+- **Pas de défilement ni de zoom** pendant le tracé : les positions seraient décalées.
+- La lecture donne la dernière version enregistrée par la tablette, qui peut avoir un peu de retard.
+- Le rendu PNG ignore les couleurs, l'épaisseur des traits et le texte tapé au clavier.
+- Les autres modèles ne sont pas pris en charge : le capteur et l'écran y sont différents.
+
+## Tests
+
+```sh
+python3 -m unittest
+```
+
+Les tests n'utilisent pas la tablette.

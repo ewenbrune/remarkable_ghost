@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "remarkable-ghost"
+version = "0.1.0"
+description = "Lire et annoter un carnet reMarkable 2 depuis un PC, par SSH"
+readme = "README.md"
+requires-python = ">=3.10"
+
+[project.scripts]
+remarkable-ghost = "remarkable_ghost.cli:main"
+
+[tool.setuptools]
+packages = ["remarkable_ghost"]
