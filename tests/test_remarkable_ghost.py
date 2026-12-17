@@ -81,12 +81,38 @@ class GardeFou(unittest.TestCase):
             notes = Path(d) / "n.json"
             notes.write_text(json.dumps([{"coche": [100, 100]}]), encoding="utf-8")
             with patch.object(tablette, "documents", return_value=self.DOCS), \
+                    patch.object(tablette, "affichage", return_value=tablette.Affichage(False)), \
                     patch.object(cli, "envoyer") as envoyer:
                 with self.assertRaises(SystemExit):
                     cli.main(["tracer", str(notes), "--carnet", "Test"])
                 envoyer.assert_not_called()
                 cli.main(["tracer", str(notes), "--carnet", "Autre"])
                 envoyer.assert_called_once()
+
+    def test_suit_le_carnet_affiche(self):
+        for etat, attendu in [(tablette.Affichage(True, "b"), "b"), (tablette.Affichage(True), "a"),
+                              (tablette.Affichage(False), "a")]:
+            with patch.object(tablette, "documents", return_value=self.DOCS), \
+                    patch.object(tablette, "affichage", return_value=etat):
+                self.assertEqual(tablette.trouver()["id"], attendu)
+
+    def test_refuse_si_rien_n_est_ouvert(self):
+        with patch.object(tablette, "documents", return_value=self.DOCS), \
+                patch.object(tablette, "affichage", return_value=tablette.Affichage(True)), \
+                self.assertRaises(tablette.ErreurTablette):
+            tablette.exiger_affiche(self.DOCS[0])
+
+    def test_journal(self):
+        a, b, p, q = (c * 8 + "-0000-0000-0000-" + c * 12 for c in "abcd")
+        ouvre = "{} rm xochitl[1]: rm.documentlockmanager Opening document in unlocked mode: {} (x)"
+        ferme = "{} rm xochitl[1]: rm.docworker  -> worker on {} now exiting (x)"
+        page = "{} rm xochitl[1]: rm.docworker loaded pageId={}, version=6 (x)"
+        lignes = [ouvre.format("10.5", a), page.format("10.6", p), page.format("10.7", q)]
+        lire = lambda l: tablette.analyser_journal("\n".join(l))
+        self.assertEqual(lire([]), (False, None, 0, None))
+        self.assertEqual(lire(lignes), (True, a, 10.5, p))
+        self.assertEqual(lire(lignes + [ouvre.format("20", b), ferme.format("21", a)]).ident, b)
+        self.assertEqual(lire(lignes + [ferme.format("21", a)]), (True, None, 0, None))
 
 
 class TabletteSimulee:
@@ -120,7 +146,8 @@ class Conversation(unittest.TestCase):
 
     def simuler(self, sim):
         for cible, nom, valeur in [
-                (tablette, "trouver", lambda c=None: self.DOC), (tablette, "exiger_dernier_ouvert", lambda c: None),
+                (tablette, "trouver", lambda c=None: self.DOC), (tablette, "exiger_affiche", lambda d: None),
+                (tablette, "affichage", lambda: tablette.Affichage(False)),
                 (tablette, "page_recente", lambda d: ("d/p.rm", sim.date, 99)), (tablette, "contenu", lambda c: b""),
                 (dialogue, "lire_traits", lambda b: (list(sim.traits), 0)), (dialogue, "envoyer", sim.envoyer),
                 (dialogue.time, "sleep", lambda s: None)]:
@@ -165,6 +192,7 @@ class Conversation(unittest.TestCase):
         d = dialogue.Dialogue()
         self.assertIsNone(d.attendre(delai=0)[1])
         sim.traits.append((17, [(0.0, 500.0), (50.0, 500.0)]))
+        sim.date += 1
         self.assertTrue(d.attendre(delai=0)[1].startswith(b"\x89PNG"))
         self.assertIsNone(d.attendre(delai=0)[1])
 

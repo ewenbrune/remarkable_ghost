@@ -1,6 +1,6 @@
 """Conversation sur la page affichée : attendre un message, répondre en dessous.
 
-La tablette n'indique ni la page affichée, ni son défilement. Avant d'écrire, on
+La tablette n'indique ni son défilement, ni sûrement la page affichée. Avant d'écrire, on
 trace donc deux petits repères dans la marge, on relit la page pour voir où ils
 sont arrivés, puis on les efface.
 """
@@ -23,42 +23,46 @@ class Dialogue:
 
     # --- Lecture ---
 
-    def _lire(self, doc, chemin=None):
-        chemin = chemin or tablette.page_recente(doc)[0]
-        return chemin, lire_traits(tablette.contenu(chemin))[0]
+    @staticmethod
+    def _traits(chemin):
+        return lire_traits(tablette.contenu(chemin))[0] if chemin else []
+
+    def _retenir(self, doc, chemin):
+        """Lit la page et la note comme vue."""
+        recente = tablette.page_recente(doc)[:2]
+        traits = self._traits(chemin)
+        self.vues[doc["id"]] = (chemin, traits, recente)
+        return traits
 
     def lire(self, carnet=None):
-        """Renvoie (nom du carnet, image PNG) de la dernière page modifiée."""
+        """Renvoie (nom du carnet, image PNG) de la page affichée."""
         doc = tablette.trouver(carnet)
-        chemin, traits = self._lire(doc)
-        self.vues[doc["id"]] = (chemin, traits)
-        return doc["visibleName"], png(traits)[0]
+        return doc["visibleName"], png(self._retenir(doc, tablette.page_affichee(doc)))[0]
 
     def attendre(self, carnet=None, delai=120, silence=5):
         """Attend de nouveaux traits, puis `silence` secondes sans changement.
 
+        Sans nom de carnet, suit celui qui est à l'écran, même s'il change pendant l'attente.
         Renvoie (nom, image recadrée sur la nouveauté), ou (nom, None) si rien n'arrive.
         """
         fin = time.monotonic() + delai
         doc = tablette.trouver(carnet)
-        if doc["id"] not in self.vues:
-            self.vues[doc["id"]] = self._lire(doc)
-        page_vue, deja = self.vues[doc["id"]]
-        traite = None
         while True:
+            if doc["id"] not in self.vues:
+                self._retenir(doc, tablette.page_affichee(doc))
+            page_vue, deja, recente = self.vues[doc["id"]]
             chemin, date, age = tablette.page_recente(doc)
-            if (chemin, date) != traite and age >= silence:
-                traite = (chemin, date)
-                _, traits = self._lire(doc, chemin)
-                nouveaux = [t for t in nouveaux_traits(deja if chemin == page_vue else [], traits)
-                            if t[0] not in GOMMES]
-                if nouveaux:
-                    self.vues[doc["id"]] = (chemin, traits)
-                    ys = [y for _, t in nouveaux for _, y in t]
+            if (chemin, date) != recente and age >= silence:
+                avant = deja if chemin == page_vue else []
+                traits = self._retenir(doc, chemin)
+                ys = [y for o, t in nouveaux_traits(avant, traits) if o not in GOMMES for _, y in t]
+                if ys:
                     return doc["visibleName"], png(traits, cadre=(min(ys) - 250, max(ys) + 60))[0]
             if time.monotonic() >= fin:
                 return doc["visibleName"], None
             time.sleep(1.5)
+            if carnet is None:
+                doc = tablette.trouver()
 
     # --- Écriture ---
 
@@ -68,7 +72,7 @@ class Dialogue:
         for ligne in lignes:                # refuse un caractère inconnu avant de toucher à la page
             texte(ligne, 0, 0, CORPS)
         doc = tablette.trouver(carnet)
-        tablette.exiger_dernier_ouvert(doc["visibleName"])
+        tablette.exiger_affiche(doc)
         chemin, traits, echelle, dx, dy = self._reperer(doc)
         try:
             bas = max((y for _, t in traits for _, y in t), default=None)
@@ -85,8 +89,7 @@ class Dialogue:
         envoyer(survol(*sortie[0][0]) + [    # on vient de gommer : annoncer le stylet
             i for t in sortie for i in images_trait(t)])
         self._attendre_enregistrement(doc, (chemin, avant), stable=3)
-        chemin, traits = self._lire(doc)
-        self.vues[doc["id"]] = (chemin, traits)
+        traits = self._retenir(doc, chemin)
         haut = y * echelle + dy
         return doc["visibleName"], png(traits, cadre=(haut - 300, haut + len(lignes) * INTERLIGNE + 60))[0]
 
@@ -96,7 +99,7 @@ class Dialogue:
         Position dans la page = position à l'écran × échelle + (dx, dy).
         """
         chemin0, avant, _ = tablette.page_recente(doc)
-        _, traits0 = self._lire(doc, chemin0)
+        traits0 = self._traits(chemin0)
         envoyer([i for x, y in REPERES for i in images_trait([(x, y), (x + 2, y)])])
         limite = time.monotonic() + 45
         while time.monotonic() < limite:
@@ -105,7 +108,7 @@ class Dialogue:
             if (chemin, date) == (chemin0, avant):
                 continue
             avant = date
-            _, traits = self._lire(doc, chemin)
+            traits = self._traits(chemin)
             trouve = chercher_reperes(nouveaux_traits(traits0 if chemin == chemin0 else [], traits))
             if trouve:
                 a, b, echelle, dx, dy = trouve

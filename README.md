@@ -55,7 +55,7 @@ Le serveur fournit trois outils : `lire_page`, `attendre_message` et `repondre`.
 
 Si Claude tourne sous Windows et l'outil dans WSL, la commande devient `wsl.exe`, avec les arguments `--cd /chemin/linux/remarkable_ghost -e python3 -m remarkable_ghost.mcp`.
 
-Demandez ensuite à Claude : « discutons sur la tablette ». Laissez le carnet ouvert et levez le stylet après chaque message. Une réponse prend environ 30 secondes, car la tablette met du temps à enregistrer la page.
+Demandez ensuite à Claude : « discutons sur la tablette ». Claude suit le carnet ouvert à l'écran. Laissez-le ouvert et levez le stylet après chaque message. Une réponse prend environ 30 secondes, car la tablette met du temps à enregistrer la page.
 
 Avant de répondre, l'outil trace deux petits points dans la marge droite pour mesurer le défilement et le zoom, puis les gomme. Si la place manque sous le dernier texte, il n'écrit pas et demande de faire défiler la page.
 
@@ -81,7 +81,7 @@ L'alphabet couvre les chiffres, les lettres latines, les accents français et qu
 
 ## Limites
 
-- **Les traits vont sur ce qui est affiché.** Si la tablette montre la liste des documents ou un menu, le stylet simulé peut y toucher quelque chose. L'outil vérifie que le carnet demandé est le dernier ouvert, mais pas qu'il est encore à l'écran, ni sur quelle page. Restez sur la bonne page, stylet levé.
+- **Les traits vont sur ce qui est affiché.** Si la tablette montre la liste des documents ou un menu, le stylet simulé peut y toucher quelque chose. L'outil lit le journal de la tablette et refuse d'écrire si le carnet n'est pas ouvert, mais il ne sait pas toujours quelle page est affichée. Si le journal ne dit rien, il vérifie seulement que c'est le dernier carnet ouvert. Restez sur la bonne page, stylet levé.
 - **Pas de défilement ni de zoom** avec la commande `tracer` : les positions seraient décalées. L'outil MCP `repondre`, lui, les mesure.
 - La lecture donne la dernière version enregistrée par la tablette, qui peut avoir un peu de retard.
 - Le rendu PNG ignore les couleurs, l'épaisseur des traits et le texte tapé au clavier.

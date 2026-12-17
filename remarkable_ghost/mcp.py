@@ -15,10 +15,10 @@ Réponses courtes : l'écran contient une quinzaine de lignes d'environ 35 carac
 longues vont dans la conversation. N'écris que si l'utilisateur a demandé à discuter sur la tablette.
 Si un outil signale un manque de place, demande-lui de faire défiler la page."""
 
-CARNET = {"type": "string", "description": "Nom exact du carnet. Par défaut : le dernier ouvert."}
+CARNET = {"type": "string", "description": "Nom exact du carnet. À omettre en général : par défaut, celui qui est ouvert à l'écran."}
 OUTILS = [
     {"name": "lire_page", "annotations": {"readOnlyHint": True},
-     "description": "Renvoie l'image de la dernière page modifiée d'un carnet, en entier.",
+     "description": "Renvoie l'image entière de la page ouverte sur la tablette.",
      "inputSchema": {"type": "object", "properties": {"carnet": CARNET}}},
     {"name": "attendre_message", "annotations": {"readOnlyHint": True},
      "description": "Attend que l'utilisateur écrive puis s'arrête, et renvoie l'image de ce qui est nouveau "
@@ -55,7 +55,7 @@ class Serveur:
         d = self.dialogue
         if nom == "lire_page":
             carnet, image = d.lire(args.get("carnet"))
-            return f"Dernière page modifiée de « {carnet} ».", image
+            return f"Page de « {carnet} ».", image
         if nom == "attendre_message":
             carnet, image = d.attendre(args.get("carnet"), min(int(args.get("delai", 120)), 600),
                                        int(args.get("silence", 5)))

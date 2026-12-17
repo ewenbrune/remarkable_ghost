@@ -8,11 +8,13 @@ from . import LARGEUR
 from .alphabet import annotations
 from .page import ecrire_png, lire_traits
 from .stylet import envoyer, images_trait
-from .tablette import ErreurTablette, contenu, exiger_dernier_ouvert, page_recente, trouver
+from .tablette import ErreurTablette, contenu, exiger_affiche, page_recente, trouver
 
 
 def lire(a) -> None:
     chemin, _, age = page_recente(trouver(a.carnet))
+    if not chemin:
+        raise ErreurTablette(f"« {a.carnet} » ne contient aucune page écrite")
     traits, illisibles = lire_traits(contenu(chemin))
     w, h = ecrire_png(a.sortie, traits)
     print(f"{a.sortie} : {len(traits)} traits, {w}x{h}, page enregistrée il y a {age} s")
@@ -29,7 +31,7 @@ def tracer(a) -> None:
         ecrire_png(a.apercu, [(17, [(x - LARGEUR / 2, y) for x, y in t]) for t in traits])
         print(f"{a.apercu} : aperçu de {len(traits)} traits, rien n'a été envoyé à la tablette")
         return
-    exiger_dernier_ouvert(a.carnet)
+    exiger_affiche(trouver(a.carnet))
     envoyer(images, a.delai)
     print(f"tracé dans « {a.carnet} » : {len(traits)} traits")
 
