@@ -87,7 +87,8 @@ def main() -> None:
                 continue
             if isinstance(m, dict):
                 serveur.traiter(m)
-    with serveur.verrou_tablette:           # fin de la session : rendre son outil à l'utilisateur
+    with serveur.verrou_tablette:           # fin de la session : rendre sa vue et son outil à l'utilisateur
+        serveur.dialogue.rendre_vue()
         serveur.dialogue.rendre_outil()
 
 

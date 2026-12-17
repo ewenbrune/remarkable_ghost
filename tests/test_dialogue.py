@@ -6,6 +6,7 @@ from remarkable_ghost.appareil import calques, documents, stylet
 from remarkable_ghost.appareil.connexion import ErreurTablette
 from remarkable_ghost.appareil.stylet import images_trait
 from remarkable_ghost.geometrie import LARGEUR
+from remarkable_ghost.image.encre import aplat_efface
 from remarkable_ghost.image.page_rm import Calque
 from remarkable_ghost.trace import mise_en_page
 
@@ -21,7 +22,7 @@ class Conversation(unittest.TestCase):
         encre = [i % LARGEUR for i, v in enumerate(t.page) if v == 0]
         self.assertTrue(encre and max(encre) < mise_en_page.GAUCHE - mise_en_page.MARGE)    # la flèche ne gêne pas la réponse
         self.assertIsNone(d.attendre(0, 0))
-        self.assertEqual(d.repondre("Oui"), ("T", True))
+        self.assertEqual(d.repondre("Oui"), ("T", "dessous"))
         self.assertGreater(d.ecoute.bas, 600)
 
     def test_pas_de_fleche_si_le_stylet_est_proche(self):
@@ -246,3 +247,110 @@ class SurNotreCalque(unittest.TestCase):
         with patch.object(d, "_ecrire", side_effect=ErreurTablette("panne")), self.assertRaisesRegex(ErreurTablette, "panne"):
             d.dessiner(self.LIGNE, mon_calque=True)
         self.assertEqual((len(t.calques), t.actif, d.historique.actions), (2, 1, []))
+
+
+class Vue(unittest.TestCase):
+    def page_pleine(self):
+        t, d = brancher(self)
+        for y in range(100, 1860, 60):
+            t.carre(t.page, 700, y, 15)
+            t.page[y * LARGEUR + 150:y * LARGEUR + 1300] = bytes(1150)
+        return t, d
+
+    def test_descend_quand_la_page_est_pleine(self):
+        t, d = self.page_pleine()
+        self.assertEqual(d.repondre("Oui"), ("T", "plus bas"))
+        self.assertGreater(t.descente, 1000)
+        self.assertGreater(d.ecoute.bas, mise_en_page.RAPPEL)
+        d.lire()
+        self.assertEqual(d.annuler()[:2], ("réponse", True))
+
+    def test_descend_plutot_que_d_ecrire_au_dessus(self):
+        for carnet, attendu in ((True, "plus bas"), (False, "dessus")):
+            t, d = brancher(self)
+            t.page[1500 * LARGEUR:1860 * LARGEUR] = bytes(360 * LARGEUR)
+            with patch.object(documents, "est_un_carnet", lambda doc: carnet):
+                self.assertEqual(d.repondre("Oui"), ("T", attendu))
+
+    def test_ne_descend_pas_dans_un_pdf(self):
+        t, d = self.page_pleine()
+        with patch.object(documents, "est_un_carnet", lambda doc: False), self.assertRaisesRegex(ErreurTablette, "pas assez"):
+            d.repondre("Oui")
+        self.assertEqual(t.descente, 0)
+
+    def test_remet_la_page_si_descendre_ne_suffit_pas(self):
+        t, d = self.page_pleine()
+        avant = bytes(t.page)
+        with patch.object(mise_en_page, "chercher_place", lambda *a, **k: None), self.assertRaisesRegex(ErreurTablette, "pas assez"):
+            d.repondre("Oui")
+        self.assertEqual((t.descente, bytes(t.page)), (0, avant))
+
+    def test_zoom_rendu_avant_d_attendre(self):
+        t, d = brancher(self)
+        t.carre(t.page, 400, 1000, 30)
+        with self.assertRaises(ValueError):
+            d.deplacer_vue("zoomer")
+        d.lire()
+        d.deplacer_vue("zoomer", centre=[200, 500])
+        self.assertTrue(t.zoom)
+        ligne = lambda y: [{"forme": "ligne", "points": [[300, y], [400, y]]}]
+        with self.assertRaisesRegex(ErreurTablette, "étiquette"):
+            d.dessiner(ligne(30))
+        with self.assertRaisesRegex(ErreurTablette, "zoomée"):
+            d.dessiner(ligne(300), mon_calque=True)
+        d.attendre(0, 0)
+        self.assertFalse(t.zoom or d.avant_zoom)
+
+    def test_retrouve_sa_place_apres_un_zoom(self):
+        t, d = brancher(self)
+        t.carre(t.page, 400, 1000, 30)
+        d.deplacer_vue("descendre", 100)
+        d.ecoute.bas = 830
+        d.deplacer_vue("zoomer", centre=[200, 400])
+        d.rendre_vue()
+        self.assertEqual((t.descente, t.zoom, d.ecoute.bas), (200, False, 830))
+
+    def test_vue_normale_remonte_en_haut(self):
+        t, d = brancher(self)
+        t.carre(t.page, 400, 1000, 30)
+        d.deplacer_vue("descendre", 300)
+        d.deplacer_vue("zoomer", centre=[200, 200])
+        self.assertEqual(t.descente, 600)
+        d.deplacer_vue("normale")
+        self.assertEqual((t.descente, t.zoom, t.page[1000 * LARGEUR + 400]), (0, False, 0))
+
+
+class AnnulerAuLasso(unittest.TestCase):
+    def test_quadrillage_redessine_n_est_pas_de_l_encre(self):
+        avant, apres = bytearray(b"\xff" * LARGEUR * 200), bytes(b"\xff" * LARGEUR * 200)
+        for y in (20, 72, 124):
+            avant[y * LARGEUR:(y + 1) * LARGEUR] = b"\xb0" * LARGEUR
+        zone = (100, 0, 1300, 200)
+        self.assertFalse(aplat_efface(avant, apres, zone))
+        for y in range(40, 48):
+            avant[y * LARGEUR + 300:y * LARGEUR + 340] = b"\x80" * 40
+        self.assertTrue(aplat_efface(avant, apres, zone))
+
+    def test_longue_reponse_effacee_d_un_coup(self):
+        t, d = brancher(self)
+        t.carre(t.page, 400, 1500, 30)
+        depart = bytes(t.page)
+        d.repondre("Bonjour")
+        d.lire()
+        d.repondre("Une assez longue phrase")
+        n = len(t.historique)
+        self.assertEqual(d.annuler()[:2], ("réponse", True))
+        self.assertEqual(len(t.historique), n + 1)              # un seul geste, aucun retour en arrière
+        self.assertEqual(d.annuler()[:2], ("réponse", True))    # la précédente n'est plus en haut de la pile : lasso aussi
+        self.assertEqual((bytes(t.page), t.bouton), (depart, "stylo"))
+
+    def test_revient_en_arriere_si_de_l_encre_etait_dessous(self):
+        for encre in (0, 200):                                  # foncée : vue avant ; claire : vue après
+            with self.subTest(encre):
+                t, d = brancher(self)
+                t.carre(t.page, 460, 560, 20, encre)
+                depart = bytes(t.page)
+                d.lire()
+                d.dessiner([{"forme": "texte", "points": [[150, 290]], "texte": "par dessus tout"}])
+                self.assertEqual(d.annuler()[:2], ("dessin", True))
+                self.assertEqual(bytes(t.page), depart)

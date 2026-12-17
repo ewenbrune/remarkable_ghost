@@ -24,7 +24,7 @@ Les imports vont seulement de haut en bas ; `tests/test_architecture.py` le vér
 | `mcp.py`, `cli.py` | Entrées : protocole MCP, ligne de commande |
 | `outils.py` | Outils MCP : description, schéma et appel de chacun, au même endroit |
 | `dialogue.py`, `historique.py` | Conversation : enchaîne vérification, action et contrôle ; annulation |
-| `appareil/` | Seule couche qui parle à la tablette : `connexion` (SSH), `documents`, `stylet`, `ecoute`, `ecran` (capture), `barre` (boutons), `selection` (choix du stylo), `calques` |
+| `appareil/` | Seule couche qui parle à la tablette : `connexion` (SSH), `documents`, `stylet`, `ecoute`, `ecran` (capture), `barre` (boutons), `selection` (choix du stylo), `calques`, `doigts` (gestes), `vue` (défilement et zoom) |
 | `trace/` | Calcul pur, texte et formes vers des traits : `alphabet`, `formes`, `mise_en_page` |
 | `image/` | Calcul pur : `encre` (analyse des captures), `page_rm` (fichiers `.rm`), `png` |
 | `geometrie.py` | Dimensions et zones de l'écran |
@@ -57,11 +57,13 @@ Mesuré avec la version 3.29 ; à revérifier après une mise à jour.
 - **Barre d'outils** : le bouton actif est sur fond noir. Les positions sont dans `barre.py` et `selection.py`.
 - **Bout gomme** (`stylet.GOMME`) : efface sur environ 29 pixels de chaque côté, davantage pour un trait large comme le surligneur ; d'où le contrôle de toute la page. Marche sans ouvrir la barre et quel que soit le réglage de la gomme. Il n'est reconnu qu'après 0,5 s de survol. Le lasso, lui, passe par la barre.
 - **Boutons latéraux** du stylet (331, 332) : ignorés. Aucun moyen connu de changer de stylo sans la barre.
-- **Annuler** retire un trait à la fois, ou une zone de lasso entière.
+- **Annuler** retire un trait à la fois, ou une zone de lasso entière : une réponse de onze lignes prenait 98 secondes. Une longue action est donc effacée d'un coup de lasso quand sa zone était vide avant (`Action.effacable`).
 - **Calques** : la gomme, le lasso et l'écriture n'agissent que sur le calque actif. Changer de calque ou en créer un compte pour une annulation. Un aller-retour prend environ 10 secondes.
-- **Notre calque** se reconnaît dans le fichier `.rm` : tous ses traits ont une pression qui monte puis plafonne sans redescendre (le pinceau a son propre critère). La page affichée se reconnaît en comparant les traits du fichier à l'écran ; si elle a défilé, on ne la reconnaît plus et un nouveau calque est créé.
+- **Notre calque** se reconnaît dans le fichier `.rm` : tous ses traits ont une pression qui monte puis plafonne sans redescendre (le pinceau a son propre critère). La page affichée se reconnaît en comparant les traits du fichier à l'écran, même défilée. Zoomée, on ne la reconnaît pas : l'outil refuse alors d'utiliser notre calque.
 - **Calque annulé** : il reste dans le fichier, détaché de la racine.
-- **Défilement** : un glissement de doigt simulé ne fait pas défiler la page.
+- **Doigts** : un seul ne fait rien sur une page, deux la font défiler ou zoomer, exactement de la distance ou du rapport demandé. Nos gestes portent un numéro de contact réservé (`doigts.NOS_NUMEROS`), que l'écoute ignore.
+- **Zoom** : de 0,5 à 5 environ. Tant que la page n'est pas à 1.0x, une étiquette reste en haut au milieu ; la toucher ramène à 1.0x, mais pas toujours à la même hauteur : on compare les images pour s'y remettre (`encre.descente_entre`). Après un geste, la barre de défilement reste affichée 2,6 secondes et fausserait les captures. L'épaisseur d'un trait suit le zoom : écrire zoomé ne l'affine pas.
+- **Carnet** : la page descend jusqu'à environ 1500 pixels sous son contenu. Pas essayé dans un PDF.
 - **BusyBox** : pas de `head -n` ; utiliser `sed -n 1p` ou `tail -n`.
 
 ## Style
@@ -70,4 +72,4 @@ Mesuré avec la version 3.29 ; à revérifier après une mise à jour.
 - Commentaires pour le **pourquoi** et les mesures, pas pour répéter le code.
 - Un message d'erreur est lu par Claude : dire ce qui s'est passé, si quelque chose a été écrit, et quoi faire.
 - Une valeur mesurée n'est définie qu'à un seul endroit.
-- Tout changement de comportement vient avec un test. `tests/simulateur.py` simule la tablette : page, barre, gomme, annulation.
+- Tout changement de comportement vient avec un test. `tests/simulateur.py` simule la tablette : page, barre, gomme, calques, doigts, annulation.

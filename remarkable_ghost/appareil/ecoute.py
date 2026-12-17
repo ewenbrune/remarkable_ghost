@@ -5,10 +5,10 @@ import threading
 import time
 
 from ..geometrie import HAUTEUR
+from . import doigts
 from .stylet import CAPTEUR_X, EV_ABS, EV_KEY, EV_SYN, PERIPHERIQUE, PRESSION
 from .connexion import ErreurTablette, commande_ssh
 
-DOIGTS = "/dev/input/event2"
 GLISSEMENT = 60         # au-delà, un doigt a sans doute fait défiler ou tourné la page
 
 
@@ -62,7 +62,8 @@ class Suivi:
         if code == 47:
             self._case = valeur
         elif code == 57 and valeur >= 0:
-            if not self.proche:                 # sinon c'est la paume de la main qui écrit
+            # Stylet proche, c'est la paume de la main qui écrit ; les autres numéros sont nos propres gestes.
+            if not self.proche and valeur not in doigts.NOS_NUMEROS:
                 self._departs[self._case] = None
         elif code == 57:
             depart = self._departs.pop(self._case, None)
@@ -91,7 +92,7 @@ class Ecoute:
         self.arreter()
         with self.verrou:
             self.suivi = Suivi()
-        for peripherique, traiter in ((PERIPHERIQUE, self._stylet), (DOIGTS, self._doigt)):
+        for peripherique, traiter in ((PERIPHERIQUE, self._stylet), (doigts.PERIPHERIQUE, self._doigt)):
             p = subprocess.Popen(commande_ssh() + [f"echo pret; exec cat {peripherique}"], stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             self.flux.append(p)

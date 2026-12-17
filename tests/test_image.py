@@ -68,6 +68,12 @@ class Page(unittest.TestCase):
         self.assertTrue(traits_visibles(g, [[(-200.0, 310.0), (100.0, 310.0)]]))
         self.assertFalse(traits_visibles(g, [[(-200.0, 310.0), (100.0, 400.0)]]))
         self.assertFalse(traits_visibles(g, []))
+        ecriture = [[(-300.0 + 10 * k, 1510.0 + 2 * k) for k in range(40)]]
+        g = bytearray(page_avec())
+        for x, y in ecriture[0]:                                # page descendue de 1200
+            g[int(y - 1200) * LARGEUR + int(x + 702)] = 0
+        self.assertTrue(traits_visibles(g, ecriture))
+        self.assertFalse(traits_visibles(g, [[(x, 3000 - y) for x, y in ecriture[0]]]))
 
     def test_refuse_un_autre_format(self):
         with self.assertRaises(ValueError):

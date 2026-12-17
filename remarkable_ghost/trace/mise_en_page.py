@@ -2,13 +2,14 @@
 from typing import NamedTuple
 
 from ..geometrie import HAUTEUR, LARGEUR
-from ..image.encre import occupee
+from ..image.encre import bas_du_contenu, occupee
 from .alphabet import largeur, texte
 
 GAUCHE, DROITE, HAUT, BAS = 180, 1340, 60, 1845
 TAILLES = [(45, 95), (32, 64)]          # (hauteur des majuscules, interligne)
 MARGE = 22                              # vide exigé autour du texte
 SIGNE, GAUCHE_SIGNE = "→", 112          # « message lu », dans la marge, devant la future réponse
+RAPPEL = 450                            # après défilement, le bas du texte déjà écrit arrive à cette hauteur
 REPONSE_TYPE = "une réponse de longueur moyenne"
 
 
@@ -32,14 +33,15 @@ def verifier(message):
     couper(message, TAILLES[0][0])
 
 
-def chercher_place(gris, message, bas=None) -> Place | None:
-    """Place sous le dernier message, qui finit à `bas`, quitte à écrire plus petit ; sinon la première zone vide.
+def chercher_place(gris, message, bas=None, partout=False) -> Place | None:
+    """Place sous le dernier message, qui finit à `bas`, quitte à écrire plus petit.
 
-    Si `bas` n'est pas connu, part de sous tout ce qui est à l'écran. None si rien ne convient.
+    Si `bas` n'est pas connu, part de sous tout ce qui est à l'écran. `partout` : sinon, la première zone
+    vide de l'écran. None si rien ne convient.
     """
     if bas is None:
-        bas = next((y for y in range(BAS, HAUT, -1) if occupee(gris, y, GAUCHE - MARGE, DROITE)), HAUT)
-    for depart in (bas, HAUT):
+        bas = bas_du_contenu(gris, GAUCHE - MARGE, DROITE, HAUT, BAS)
+    for depart in (bas, HAUT) if partout else (bas,):
         for corps, interligne in TAILLES:
             lignes = couper(message, corps)
             x1 = min(LARGEUR, int(GAUCHE + max(largeur(ligne, corps) for ligne in lignes)) + MARGE)
@@ -52,9 +54,14 @@ def chercher_place(gris, message, bas=None) -> Place | None:
     return None
 
 
+def descente_utile(gris) -> int:
+    """De combien faire défiler une page pleine pour garder en haut la fin du texte."""
+    return max(0, bas_du_contenu(gris, GAUCHE - MARGE, DROITE, HAUT, BAS) - RAPPEL)
+
+
 def fleche(gris, bas=None) -> list:
     """Traits de la flèche devant l'endroit où la réponse commencera ; vide si la marge est prise."""
-    place = chercher_place(gris, REPONSE_TYPE, bas)
+    place = chercher_place(gris, REPONSE_TYPE, bas, partout=True)
     if place is None or any(occupee(gris, y, GAUCHE_SIGNE - 10, GAUCHE - MARGE)
                             for y in range(place.y - place.corps, place.y)):
         return []

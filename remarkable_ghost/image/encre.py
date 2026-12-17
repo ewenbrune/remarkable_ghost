@@ -53,6 +53,12 @@ def pixels_effaces(avant, apres, zone, sauf=()):
     return effaces if len(effaces) > BRUIT else []
 
 
+def aplat_efface(avant, apres, zone):
+    """Vrai si de l'encre, même claire, a disparu : des taches pleines, pas les lignes fines du quadrillage redessiné."""
+    effaces = set(pixels_effaces(avant, apres, zone))
+    return sum(i + 2 in effaces and i + 2 * LARGEUR in effaces and i + 2 * LARGEUR + 2 in effaces for i in effaces) > 8
+
+
 def encre_autour(gris, dedans, dehors):
     """Vrai s'il y a de l'encre foncée dans la boîte `dehors` mais pas dans `dedans`."""
     x0, y0, x1, y1 = dehors
@@ -61,13 +67,42 @@ def encre_autour(gris, dedans, dehors):
 
 
 def traits_visibles(gris, traits):
-    """Vrai si ces traits d'un fichier .rm sont bien à l'écran : c'est donc la page affichée, sans défilement."""
+    """Vrai si ces traits d'un fichier .rm sont bien à l'écran : c'est donc la page affichée, même défilée."""
     points = [(int(x + LARGEUR / 2), int(y)) for t in traits for x, y in t]
-    points = [(x, y) for x, y in points if 2 <= x < LARGEUR - 2 and 2 <= y < HAUTEUR - 2]
+    points = [(x, y) for x, y in points if 2 <= x < LARGEUR - 2]
     points = points[::max(1, len(points) // 400)]
-    sombres = sum(min(min(gris[(y + d) * LARGEUR + x - 2:(y + d) * LARGEUR + x + 3]) for d in (-2, 0, 2)) < ENCRE_CLAIRE
-                  for x, y in points)
-    return bool(points) and sombres >= 0.9 * len(points)
+    if not points:
+        return False
+    return (_posees(gris, points, 0, 0.9, 1)
+            or any(_posees(gris, points, d, 0.95, 30) for d in range(4, max(y for _, y in points), 4)))
+
+
+def descente_entre(avant, apres):
+    """De combien de pixels la page est descendue entre deux captures ; None si l'encre ne le dit pas."""
+    points = [(i % LARGEUR, i // LARGEUR) for i in range(COIN * LARGEUR, len(avant), 7)
+              if avant[i] < NOIR and LARGEUR_BARRE <= i % LARGEUR < LARGEUR - 2]
+    points = points[::max(1, len(points) // 400)]
+    descentes = sorted(range(-HAUTEUR, HAUTEUR, 4), key=abs)
+    proche = next((d for d in descentes if _posees(apres, points, d, 0.95, 30)), None)
+    if proche is None:
+        return None
+    # La recherche tolère quelques pixels : garder le décalage où le plus de points tombent juste.
+    return max(range(proche - 6, proche + 7), key=lambda d: (sum(
+        0 <= y - d < HAUTEUR and apres[(y - d) * LARGEUR + x] < NOIR for x, y in points), -abs(d)))
+
+
+def _posees(gris, points, descente, part, minimum):
+    """Vrai si les points encore à l'écran après cette descente y sont sur de l'encre."""
+    vus = [(x, y - descente) for x, y in points if 2 <= y - descente < HAUTEUR - 2]
+    if len(vus) < minimum:
+        return False
+    rates = (1 - part) * len(vus)
+    for x, y in vus:
+        if min(min(gris[(y + d) * LARGEUR + x - 2:(y + d) * LARGEUR + x + 3]) for d in (-2, 0, 2)) >= ENCRE_CLAIRE:
+            rates -= 1
+            if rates < 0:
+                return False
+    return True
 
 
 def _dans(x, y, zone):
@@ -93,6 +128,11 @@ def assombri(avant, apres, trait, rayon=4):
 def touche_encre(gris, trait, rayon=4):
     """Vrai s'il y a de l'encre sur le trait ou tout près."""
     return any(min(gris[i:j]) < NOIR for i, j in _voisinage(trait, rayon))
+
+
+def bas_du_contenu(gris, x0, x1, haut, bas):
+    """Dernière ligne encrée entre `haut` et `bas`, ou `haut`."""
+    return next((y for y in range(bas, haut, -1) if occupee(gris, y, x0, x1)), haut)
 
 
 def occupee(gris, y, x0, x1):

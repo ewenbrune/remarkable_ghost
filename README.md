@@ -65,13 +65,14 @@ Demandez ensuite à Claude : « discutons sur la tablette ». Laissez le carnet 
 | `dessiner` | Lignes, flèches, rectangles, ellipses, courbes, texte à une position donnée |
 | `gommer` | Efface un rectangle ou une zone de forme libre : au bout gomme pour une petite zone isolée, au lasso sinon |
 | `annuler` | Retire la dernière action de Claude, jamais les vôtres |
+| `deplacer_vue` | Fait défiler la page, zoome sur un endroit, ou revient en haut à la taille normale |
 | `choisir_outil` | Type de stylo, épaisseur et couleur |
 
 **Calques** : `repondre`, `dessiner` et `gommer` peuvent travailler sur un calque réservé à Claude. Demandez par exemple « annote sur ton calque ». Vos traits ne risquent rien, et vous masquez ou supprimez ses notes depuis le menu des calques. Claude revient toujours au vôtre, ce qui ajoute environ 10 secondes ; pour discuter, il écrit donc sur votre calque.
 
 Ce que l'outil vérifie :
 
-- **La place** : si elle manque, `repondre` n'écrit rien. `dessiner`, lui, peut passer sur ce qui est écrit, pour entourer ou souligner.
+- **La place** : si elle manque sous votre message, `repondre` fait défiler la page dans un carnet. Dans un PDF, il cherche plus haut ; s'il n'y a rien, il n'écrit pas. `dessiner`, lui, peut passer sur ce qui est écrit, pour entourer ou souligner.
 - **La page** : si elle a bougé depuis la dernière image, il refuse de dessiner ou de gommer.
 - **Votre outil** : si la gomme est restée sélectionnée, il repasse au stylo. S'il change d'outil pour écrire ou gommer, il remet le vôtre ensuite.
 

@@ -4,7 +4,7 @@ import struct
 import time
 from unittest.mock import patch
 
-from remarkable_ghost.appareil import barre, calques, documents, ecran, selection, stylet
+from remarkable_ghost.appareil import barre, calques, documents, doigts, ecran, selection, stylet
 from remarkable_ghost.appareil.ecoute import Ecoute
 from remarkable_ghost.appareil.stylet import images_trait
 from remarkable_ghost.dialogue import Dialogue
@@ -33,6 +33,7 @@ class TabletteSimulee:
         self.reglages = {i: [1, 0] for i in range(9)}
         self.lasso, self.menu_gomme = True, False
         self.calques, self.actif = [bytearray(b"\xff") * (LARGEUR * HAUTEUR)], 0      # de haut en bas
+        self.zoom, self.descente, self.sorties = False, 0, {}
         self.masques, self.menu_calques, self.historique, self.encre = set(), False, [], 0
 
     @property
@@ -60,6 +61,8 @@ class TabletteSimulee:
                     g[i:i + LARGEUR] = ligne if g[i:i + LARGEUR] == vide else bytes(map(min, ligne, g[i:i + LARGEUR]))
         for k in range(90):
             self.carre(g, 56 + 19 * math.cos(k / 14), 56 + 19 * math.sin(k / 14), 1)
+        if self.zoom:
+            self.dessiner_etiquette(g)
         if self.ouverte:
             for y in range(112, HAUTEUR):
                 g[y * LARGEUR:y * LARGEUR + 112] = b"\xff" * 112
@@ -78,6 +81,48 @@ class TabletteSimulee:
                 self.carre(g, *selection.CASES_EPAISSEURS[self.reglages[self.genre][0]], 55)
             self.carre(g, *self.cases()[self.reglages[self.genre][1]], 55)
         return bytes(g)
+
+    def toucher(self, images, delai=0):
+        """Gestes des doigts : deux pour défiler ou zoomer, un sur l'étiquette pour revenir à 1.0x."""
+        doigt, trajets = 0, {}
+        for image in images:
+            for k in range(0, len(image), 16):
+                genre, code, valeur = struct.unpack_from("<HHi", image, k + 8)
+                if code == doigts.DOIGT:
+                    doigt = valeur
+                elif code == doigts.X:
+                    x = valeur
+                elif code == doigts.Y:
+                    trajets.setdefault(doigt, []).append((x, HAUTEUR - 1 - valeur))
+        if len(trajets) == 1:
+            if self.zoom and max(abs(a - b) for a, b in zip(trajets[0][0], (660, 56))) < 40:
+                self.zoom = False
+                self.defiler(300 if self.descente else 0)       # la tablette ne revient pas toujours au même endroit
+            return
+        (a, b), (c, d) = ((t[0], t[-1]) for t in trajets.values())
+        if abs(math.dist(a, c) - math.dist(b, d)) > 50:
+            self.zoom = True
+        else:
+            self.defiler(a[1] - b[1])
+
+    def defiler(self, distance):
+        """Décale l'encre ; ce qui sort par le haut est gardé pour la remontée."""
+        distance = max(distance, -self.descente)
+        self.descente += distance
+        for k, c in enumerate(self.calques):
+            haut = self.sorties.get(k, b"") + bytes(c)
+            vide = page_avec()[:max(0, self.descente + len(c) // LARGEUR - len(haut) // LARGEUR) * LARGEUR]
+            haut, i = haut + vide, self.descente * LARGEUR
+            self.sorties[k], self.calques[k] = haut[:i], bytearray(haut[i:i + LARGEUR * HAUTEUR])
+
+    def dessiner_etiquette(self, g):
+        for y in range(112):
+            g[y * LARGEUR + 600:y * LARGEUR + 800] = b"\xff" * 200
+        for x in (647, 685):
+            for y in (37, 45, 51, 59, 67):
+                self.carre(g, x, y, 1)
+        for x in range(654, 680):
+            self.carre(g, x, 55, 1)
 
     def dessiner_menu_calques(self, g):
         n, fin = len(self.calques), calques.HAUT + calques.LIGNE * (len(self.calques) + 2)
@@ -162,7 +207,8 @@ class TabletteSimulee:
 def brancher(test, bouton="stylo"):
     """(tablette simulée, dialogue relié à elle), le temps du test."""
     t, d = TabletteSimulee(bouton), Dialogue(Ecoute())
-    for cible, nom, valeur in [(ecran, "capturer", t.capturer), (stylet, "envoyer", t.envoyer), (time, "sleep", lambda s: None),
+    for cible, nom, valeur in [(ecran, "capturer", t.capturer), (stylet, "envoyer", t.envoyer),
+                               (doigts, "envoyer", t.toucher), (documents, "est_un_carnet", lambda doc: True), (time, "sleep", lambda s: None),
                                (d.ecoute, "demarrer", lambda: None),
                                (documents, "trouver", lambda c=None: {"id": "d", "visibleName": "T"}),
                                (documents, "affichage", lambda: documents.Affichage(True, "d")),

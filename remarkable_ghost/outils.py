@@ -17,6 +17,10 @@ REPERE = (f"Positions en pixels de la dernière image reçue ({LARGEUR // ECHELL
           "à gauche) : appeler lire_page avant si besoin.")
 
 
+SUITES = {"dessous": ".", "dessus": ", au-dessus faute de place en dessous.",
+          "plus bas": ", plus bas : la page était pleine, elle a défilé. Positions à relire avec lire_page."}
+
+
 def outil(description, requis=(), lecture=False, destructif=False, **proprietes):
     """Enregistre une fonction comme outil MCP, sous son propre nom."""
     def enregistrer(fonction):
@@ -54,8 +58,8 @@ def attendre_message(d, delai=120, silence=2.5):
                  "description": "Après l'écriture, secondes d'attente du message suivant. 300 pour discuter."},
        mon_calque=MON_CALQUE, carnet=CARNET)
 def repondre(d, message, attendre=0, mon_calque=False, carnet=None):
-    nom, dessous = d.repondre(message, carnet, mon_calque)
-    texte = f"Réponse écrite dans « {nom} »" + ("." if dessous else ", au-dessus faute de place en dessous.")
+    nom, position = d.repondre(message, carnet, mon_calque)
+    texte = f"Réponse écrite dans « {nom} »" + SUITES[position]
     if not attendre:
         return texte, None
     suite, image = attendre_message(d, attendre)
@@ -113,3 +117,17 @@ def annuler(d, carnet=None):
 def choisir_outil(d, outil, epaisseur=None, couleur=None, carnet=None):
     d.choisir_outil(outil, epaisseur, couleur, carnet)
     return f"Outil choisi : {outil}.", None
+
+
+@outil("Fait défiler ou zoome la page affichée, sans rien écrire, et renvoie la nouvelle image : les anciennes positions ne "
+       "valent plus. Zoomer sert à lire de petits caractères ; le trait ne devient pas plus fin. Le zoom est annulé avant "
+       "d'attendre l'utilisateur. « normale » : 1.0x, en haut de la page. Environ 5 s.", requis=["action"],
+       action={"type": "string", "enum": ["descendre", "monter", "zoomer", "normale"]},
+       distance={"type": "integer", "minimum": 50, "maximum": 2000, "default": 600,
+                 "description": f"Pour descendre ou monter, en pixels d'image ; un écran en fait {HAUTEUR // ECHELLE}."},
+       facteur={"type": "number", "minimum": 1.5, "maximum": 5, "default": 2, "description": "Pour zoomer."},
+       centre={**POINT, "description": "Pour zoomer : point de la dernière image à amener au milieu."},
+       carnet=CARNET)
+def deplacer_vue(d, action, distance=600, facteur=2, centre=None, carnet=None):
+    nom, image = d.deplacer_vue(action, distance, facteur, centre, carnet)
+    return f"Nouvelle vue de « {nom} » :", image

@@ -84,7 +84,8 @@ class MiseEnPage(unittest.TestCase):
 
     def test_ecrit_plus_petit_ou_ailleurs_si_la_place_manque(self):
         self.assertEqual(mise_en_page.chercher_place(page_avec((0, 1750)), "Oui", bas=1750)[2], 32)
-        self.assertLess(mise_en_page.chercher_place(page_avec((1000, 1872)), "Oui", bas=1800)[1], 1000)
+        self.assertLess(mise_en_page.chercher_place(page_avec((1000, 1872)), "Oui", bas=1800, partout=True)[1], 1000)
+        self.assertIsNone(mise_en_page.chercher_place(page_avec((1000, 1872)), "Oui", bas=1800))
         self.assertIsNone(mise_en_page.chercher_place(page_avec((0, 1872)), "Oui"))
 
     def test_coupe_les_lignes(self):

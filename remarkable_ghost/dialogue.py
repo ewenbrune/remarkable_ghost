@@ -6,14 +6,15 @@ l'écran tel qu'il est, texte imprimé compris. Règle commune : vérifier avant
 import time
 from contextlib import contextmanager
 
-from .appareil import documents, ecran, selection, stylet
+from .appareil import documents, ecran, selection, stylet, vue
 from .appareil.barre import BarreOuverte, actif
 from .appareil.calques import Calques
 from .appareil.connexion import ErreurTablette
 from .appareil.ecoute import Ecoute
-from .geometrie import RAYON_GOMME, sous_la_barre
+from .geometrie import ECHELLE, RAYON_GOMME, sous_la_barre
 from .historique import Action, Historique
-from .image.encre import PAGE, assombri, boite, encre_autour, page_changee, pixels_effaces, touche_encre
+from .image.encre import (PAGE, aplat_efface, assombri, boite, descente_entre, encre_autour, page_changee,
+                          pixels_effaces, touche_encre)
 from .image.png import miniature
 from .trace import mise_en_page
 from .trace.formes import balayage, contour, tracer_formes
@@ -26,6 +27,7 @@ class Dialogue:
         self.calques = Calques()
         self.historique = Historique()
         self.vu = None                      # dernière capture montrée à Claude
+        self.avant_zoom = None              # (capture, bas) avant notre zoom, sinon None
 
     # --- Lire
 
@@ -39,6 +41,7 @@ class Dialogue:
 
         Une flèche dans la marge lui montre aussitôt que son message est lu.
         """
+        self.rendre_vue()
         self.rendre_outil()
         fin = time.monotonic() + delai
         while True:
@@ -57,22 +60,42 @@ class Dialogue:
     def repondre(self, message, carnet=None, mon_calque=False):
         """Écrit `message` dans une zone vide, de préférence sous le dernier message.
 
-        Renvoie (nom du document, écrit sous le dernier message ou non).
+        Faute de place dessous, descend dans un carnet ; ailleurs, écrit plus haut. Renvoie (nom du document, « dessous », « dessus »
+        ou « plus bas »).
         """
         mise_en_page.verifier(message)
         doc = self._preparer(carnet)
+        self.rendre_vue()
         bas, avant = self.ecoute.bas, ecran.capturer()
-        place = mise_en_page.chercher_place(avant, message, bas)
+        repere, place = avant, mise_en_page.chercher_place(avant, message, bas)
+        position = "dessous"
+        if place is None and not vue.zoomee(avant) and documents.est_un_carnet(doc):
+            avant, place = self._descendre(avant, message)
+            position = "plus bas"
+        if place is None:
+            place, position = mise_en_page.chercher_place(avant, message, bas, partout=True), "dessus"
         if place is None:
             raise ErreurTablette(
                 "pas assez de place vide à l'écran : raccourcir le message, ou demander à l'utilisateur "
                 "d'aller sur une page plus vide. Rien n'a été écrit")
         traits = place.traits()
-        with self._sur_calque(mon_calque, doc, avant):
+        with self._sur_calque(mon_calque, doc, repere):
             apres = self._ecrire(avant, traits)
-            self._noter("réponse", avant, apres, len(traits), premier=traits[0])
+            self._noter("réponse", avant, apres, len(traits), premier=traits[0], zone=_zone(traits))
             self.ecoute.bas = place.bas
-        return doc["visibleName"], bas is None or place.y > bas
+        return doc["visibleName"], position
+
+    def _descendre(self, avant, message):
+        """Fait défiler une page pleine ; renvoie (capture, place trouvée). Sans place, remet la page où elle était."""
+        distance = mise_en_page.descente_utile(avant)
+        vue.defiler(distance)
+        gris = ecran.capturer()
+        place = mise_en_page.chercher_place(gris, message)
+        if place is None:
+            vue.defiler(-distance)
+            return ecran.capturer(), None
+        self.ecoute.bas = None
+        return gris, place
 
     def dessiner(self, formes, carnet=None, mon_calque=False):
         """Trace des formes placées d'après la dernière image ; renvoie (nom, image du résultat)."""
@@ -82,6 +105,7 @@ class Dialogue:
         if actif(avant) and any(map(sous_la_barre, traits)):
             raise ErreurTablette("la barre d'outils est ouverte : dessiner à droite de x = 60 et loin de la croix. "
                                  "Rien n'a été tracé")
+        self._hors_etiquette(avant, traits)
         # Si la gomme est sélectionnée, dessiner effacerait la page : essayer d'abord dans le vide.
         essai = next((t for t in traits if not touche_encre(avant, t)), None)
         if essai is None:
@@ -89,7 +113,8 @@ class Dialogue:
                 "toutes les formes passent sur du texte, impossible de vérifier d'abord que le stylet écrit : "
                 "ajouter une forme qui commence dans une zone vide. Rien n'a été tracé")
         with self._sur_calque(mon_calque, doc, avant):
-            action = self._noter("dessin", avant, self._ecrire(avant, [essai]), len(traits), premier=essai)
+            action = self._noter("dessin", avant, self._ecrire(avant, [essai]), len(traits), premier=essai,
+                                 zone=_zone(traits))
             traits.remove(essai)
             if traits:
                 stylet.tracer(traits)
@@ -107,6 +132,7 @@ class Dialogue:
             raise ValueError("zone sous la barre d'outils : rester à droite de x = 60 et loin du coin en haut à droite")
         doc = self._preparer(carnet)
         avant = self._page_inchangee()
+        self._hors_etiquette(avant, contours)
         with self._sur_calque(mon_calque, doc, avant, creer=False):
             if not self._gommer_vite(avant, contours, [balayage(z) for z in zones]):
                 with BarreOuverte() as barre, barre.lasso():
@@ -165,14 +191,32 @@ class Dialogue:
         if action is None:
             raise ErreurTablette("aucune action à annuler depuis le dernier geste de l'utilisateur. Utiliser gommer")
         if page_changee(action.apres, ecran.capturer()):
-            raise ErreurTablette("la page a changé depuis cette action : rien n'a été annulé")
-        action.annuler()
+            raise ErreurTablette("la page a changé, défilé ou zoomé depuis cette action : rien n'a été annulé")
+        au_lasso = action.effacable() and self._effacer_au_lasso(action)
+        if not au_lasso:
+            if not action.empilee:
+                raise ErreurTablette("cette action ne peut plus être annulée : utiliser gommer. Rien n'a été fait")
+            action.annuler()
         if action.calque:
             self.calques.oublier()          # le calque a pu disparaître avec l'annulation
-        self.historique.retirer()
+        self.historique.retirer(au_lasso)
         self.ecoute.bas = action.bas
         gris = ecran.capturer()
         return action.nom, action.defaite(gris), self._montrer(gris)
+
+    @staticmethod
+    def _effacer_au_lasso(action):
+        """Efface d'un coup tous les traits d'une action ; dit si c'est fait, sans avoir touché à autre chose."""
+        x0, y0, x1, y1 = (v / ECHELLE for v in action.zone)
+        with BarreOuverte() as barre:
+            with barre.lasso():
+                stylet.tracer([contour([[x0, y0], [x1, y1]])])
+                time.sleep(0.5)
+            # Une encre claire qui était là avant ne se voyait pas : si elle est partie, le lasso est de trop.
+            if not aplat_efface(action.avant, ecran.capturer(), action.zone):
+                return True
+            barre.annuler(1)
+        return False
 
     @contextmanager
     def _sur_calque(self, mon_calque, doc, gris, creer=True):
@@ -180,6 +224,9 @@ class Dialogue:
         if not mon_calque:
             yield
             return
+        if vue.zoomee(gris):
+            raise ErreurTablette("la page est zoomée, ton calque n'y serait pas reconnu : deplacer_vue « normale » d'abord. "
+                                 "Rien n'a été fait")
         precedente = self.historique.actions[-1:]
         try:
             with self.calques.le_notre(doc, gris, creer) as depart:
@@ -190,6 +237,51 @@ class Dialogue:
                 derniere[0].calque = depart
             else:
                 self.historique.actions.clear()     # changements de calque sans action : le compte serait faux
+
+    # --- Vue
+
+    def deplacer_vue(self, action, distance=600, facteur=2, centre=None, carnet=None):
+        """Descend, monte, zoome ou revient en haut à 1.0x ; renvoie (nom, image). Pixels de la dernière image."""
+        doc = self._preparer(carnet)
+        if action == "normale":
+            self.avant_zoom = None
+            vue.revenir_en_haut()
+        elif action == "zoomer":
+            if self.vu is None or centre is None:
+                raise ValueError("zoomer : donner `centre`, d'après une image de lire_page")
+            gris = self._page_inchangee()
+            if not vue.zoomee(gris):
+                self.avant_zoom = gris, self.ecoute.bas
+            vue.zoomer(facteur, [c * ECHELLE for c in centre])
+        else:
+            vue.defiler(round(distance * ECHELLE) * (1 if action == "descendre" else -1))
+        self.ecoute.bas = None
+        return doc["visibleName"], self._montrer(ecran.capturer())
+
+    def rendre_vue(self):
+        """Annule notre zoom et remet la page où elle était, pour que l'utilisateur n'écrive pas sur une page zoomée."""
+        if self.avant_zoom is None:
+            return
+        avant, bas = self.avant_zoom
+        self.ecoute.demarrer()
+        try:
+            self.ecoute.attendre_stylet_leve(3)
+            if vue.zoomee(ecran.capturer()):
+                vue.dezoomer()
+                descente = descente_entre(avant, ecran.capturer())
+                if descente and abs(descente) > 20:
+                    vue.defiler(-descente)
+                self.ecoute.bas = bas if descente is not None else None
+            self.avant_zoom = None
+        except ErreurTablette:
+            pass                            # l'utilisateur écrit déjà : on réessaiera la prochaine fois
+
+    @staticmethod
+    def _hors_etiquette(gris, traits):
+        """Page zoomée, un trait sur l'étiquette du zoom la ferait changer de taille."""
+        x0, y0, x1, y1 = vue.ETIQUETTE
+        if vue.zoomee(gris) and any(x0 < x < x1 and y < y1 for t in traits for x, y in t):
+            raise ErreurTablette("la page est zoomée : éviter l'étiquette en haut au milieu de l'écran. Rien n'a été fait")
 
     # --- Outil sélectionné
 
@@ -266,3 +358,8 @@ class Dialogue:
         action = Action(nom, avant, apres, traits, self.ecoute.gestes(), self.ecoute.bas, **details)
         self.historique.ajouter(action)
         return action
+
+
+def _zone(traits):
+    """Boîte de tous ces traits, avec de quoi passer le lasso autour."""
+    return boite([p for t in traits for p in t], 12)

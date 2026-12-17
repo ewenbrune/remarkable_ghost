@@ -80,6 +80,11 @@ def contenu(chemin: str) -> bytes:
     return executer(f"cat {BASE}/{chemin}")
 
 
+def est_un_carnet(doc: dict) -> bool:
+    """Faux pour un PDF ou un livre."""
+    return json.loads(contenu(f"{doc['id']}.content")).get("fileType") == "notebook"
+
+
 def pages_recentes(doc: dict, nombre: int = 8):
     """Contenu des dernières pages modifiées, la plus récente d'abord."""
     for chemin in executer(f"cd {BASE} && ls -t {doc['id']}/*.rm 2>/dev/null | sed -n 1,{nombre}p; true").decode().split():

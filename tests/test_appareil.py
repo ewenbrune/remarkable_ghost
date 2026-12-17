@@ -3,7 +3,7 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from remarkable_ghost.appareil import documents, ecoute, ecran, selection, stylet
+from remarkable_ghost.appareil import documents, doigts, ecoute, ecran, selection, stylet, vue
 from remarkable_ghost.appareil.connexion import ErreurTablette
 from remarkable_ghost.appareil.stylet import images_trait
 from remarkable_ghost.geometrie import HAUTEUR, LARGEUR
@@ -103,3 +103,36 @@ class ChoixDOutil(unittest.TestCase):
                 patch.object(stylet, "envoyer") as envoyer, self.assertRaises(ErreurTablette):
             selection.Selection().choisir("bille")
         envoyer.assert_not_called()
+
+
+class Doigts(unittest.TestCase):
+    def lire(self, image):
+        return [struct.unpack_from("<HHi", image, k + 8) for k in range(0, len(image), 16)]
+
+    def test_geste_a_deux_doigts(self):
+        images = doigts.images_geste([((560, 1600), (560, 200)), ((840, 1600), (840, 200))])
+        premiere, derniere = self.lire(images[0]), self.lire(images[-1])
+        self.assertIn((3, 54, HAUTEUR - 1 - 1600), premiere)                    # origine du capteur en bas
+        self.assertIn((3, 54, HAUTEUR - 1 - 200), self.lire(images[-2]))
+        self.assertEqual([v for _, c, v in derniere if c == 57], [-1, -1])
+        self.assertTrue(all(v in doigts.NOS_NUMEROS for _, c, v in premiere if c == 57))
+        with self.assertRaises(ValueError):
+            doigts.images_geste([((0, 0), (0, HAUTEUR))])
+
+    def test_l_ecoute_ignore_nos_gestes(self):
+        for numero, attendu in ((doigts.NOS_NUMEROS[5], 300), (12, None)):
+            s = ecoute.Suivi()
+            s.bas = 300
+            for image in doigts.images_geste([((560, 1600), (560, 200))]):
+                for genre, code, valeur in self.lire(image):
+                    s.doigt(genre, code, numero if code == 57 and valeur >= 0 else valeur)
+            self.assertEqual(s.bas, attendu)
+
+    def test_les_doigts_restent_a_l_ecran(self):
+        with patch.object(doigts, "envoyer") as envoyer, patch.object(vue, "INDICATEURS", 0), \
+                patch.object(ecran, "capturer", lambda: b""), patch.object(vue, "zoomee", lambda g: True):
+            vue.defiler(3000)
+            self.assertEqual(envoyer.call_count, 3)
+            for centre in ((0, 0), (LARGEUR, HAUTEUR)):
+                for facteur in (1.5, 5):
+                    vue.zoomer(facteur, centre)                 # lèverait ValueError
