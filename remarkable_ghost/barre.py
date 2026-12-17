@@ -5,6 +5,7 @@ fond noir : chaque appui est contrôlé ainsi, et rien n'est touché si la barre
 """
 import math
 import time
+from contextlib import contextmanager
 
 from . import LARGEUR, ecran
 from .stylet import envoyer, images_appui
@@ -15,6 +16,7 @@ CERCLE = (56, 56)                           # ouvre et ferme la barre
 BOUTONS = {"stylo": (56, 168), "stylo 2": (56, 280), "texte": (56, 392), "gomme": (56, 504), "selection": (56, 616)}
 ANNULER = (56, 840)
 LARGEUR_BARRE = 116
+MODES_GOMME = [(200, 584), (312, 584)]      # simple, lasso ; plus bas, « Erase all strokes » : ne jamais y toucher
 
 
 def _grille(*lignes):
@@ -53,6 +55,16 @@ def actif(gris):
     """Nom du bouton actif, ou None si la barre est fermée."""
     i = choisie(gris, BOUTONS.values())
     return None if i is None else list(BOUTONS)[i]
+
+
+def recouvre(x, y):
+    """Vrai si la barre ouverte, ou la croix qui ferme le document, occupe ce point."""
+    return x < LARGEUR_BARRE or (x > 1290 and y < 110)
+
+
+def _icone_lasso(gris):
+    """Le bouton actif « gomme » montre un cadre pointillé en mode lasso."""
+    return any(max(gris[y * LARGEUR + 34:y * LARGEUR + 41]) > 128 for y in range(480, 501))
 
 
 def cercle_present(gris):
@@ -193,6 +205,27 @@ class _Ouverte:
     def case(self, cases, i):
         if choisie(self.gris, cases) != i:
             self.toucher(cases[i], lambda g: choisie(g, cases) == i)
+
+    @contextmanager
+    def lasso(self):
+        """Prend la gomme en mode lasso, puis remet le mode et l'outil de départ."""
+        depart, simple = actif(self.gris), False
+        self.bouton("gomme")
+        try:
+            simple = not _icone_lasso(self.gris)
+            if simple:
+                self._mode_gomme(1)
+            yield
+        finally:
+            self.gris = ecran.capturer()
+            if simple:
+                self._mode_gomme(0)
+            self.bouton(depart)
+
+    def _mode_gomme(self, mode):
+        self.toucher(BOUTONS["gomme"], lambda g: choisie(g, MODES_GOMME) is not None)
+        self.case(MODES_GOMME, mode)
+        self.toucher(BOUTONS["gomme"], lambda g: choisie(g, MODES_GOMME) is None)
 
     def annuler(self, fois):
         """Appuie `fois` fois sur « annuler »."""

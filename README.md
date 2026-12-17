@@ -43,7 +43,7 @@ Le serveur fournit sept outils :
 
 - `lire_page`, `attendre_message` et `repondre` pour discuter ;
 - `dessiner` : lignes, flèches, rectangles, ellipses, courbes, texte à une position donnée ;
-- `gommer` : efface des rectangles avec le bout gomme du stylet, sans changer d'outil ;
+- `gommer` : efface au lasso un rectangle ou une zone de forme libre, puis remet votre outil ;
 - `annuler` : retire la dernière action de Claude, jamais les vôtres ;
 - `choisir_outil` : type de stylo, épaisseur et couleur ; votre outil est remis ensuite. Exemple de `.mcp.json` sous Linux :
 

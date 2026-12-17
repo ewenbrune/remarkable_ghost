@@ -60,13 +60,15 @@ OUTILS = [
                              "description": "Pour « texte » : hauteur des majuscules."}}}},
          "carnet": CARNET}}},
     {"name": "gommer", "annotations": {"readOnlyHint": False, "destructiveHint": True},
-     "description": "Efface l'encre dans des rectangles de la page affichée, sans changer l'outil de l'utilisateur. "
-                    "Positions en pixels de la dernière image reçue, comme dessiner. Déborde de quelques pixels : ne pas viser trop "
-                    "près d'un texte à garder. N'efface pas le texte imprimé. Renvoie l'image du résultat.",
+     "description": "Efface au lasso toute l'encre d'une ou plusieurs zones de la page affichée. Coupe net sur le contour : un trait "
+                    "à cheval n'est effacé que dans la zone. Positions en pixels de la dernière image reçue, comme dessiner, avec x > 60. "
+                    "N'efface pas le texte imprimé. L'outil de l'utilisateur est remis ensuite. Renvoie l'image du résultat.",
      "inputSchema": {"type": "object", "required": ["zones"], "properties": {
          "zones": {"type": "array", "minItems": 1, "maxItems": 20,
-                   "items": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
-                   "description": "Rectangles [x0, y0, x1, y1]."},
+                   "items": {"type": "array", "minItems": 2, "maxItems": 100,
+                             "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}},
+                   "description": "Chaque zone : deux coins opposés d'un rectangle, ou au moins trois points d'un contour "
+                                  "libre, fermé automatiquement, pour passer entre des textes à garder."},
          "carnet": CARNET}}},
     {"name": "annuler", "annotations": {"readOnlyHint": False, "destructiveHint": False},
      "description": "Annule ta dernière action (réponse, dessin ou effacement) ; rappeler pour la précédente. Refuse si "
@@ -74,7 +76,7 @@ OUTILS = [
      "inputSchema": {"type": "object", "properties": {"carnet": CARNET}}},
     {"name": "choisir_outil", "annotations": {"readOnlyHint": False, "destructiveHint": False},
      "description": "Choisit le stylo de tes prochains traits. L'outil de l'utilisateur est remis automatiquement avant "
-                    "d'attendre son message. Inutile pour gommer. Prend quelques secondes. Couleurs grises à l'écran de "
+                    "d'attendre son message. Inutile avant gommer. Prend quelques secondes. Couleurs grises à l'écran de "
                     "la reMarkable 2, visibles à l'export.",
      "inputSchema": {"type": "object", "required": ["outil"], "properties": {
          "outil": {"type": "string", "enum": barre.TYPES + ["gomme"]},

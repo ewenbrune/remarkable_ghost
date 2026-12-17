@@ -7,10 +7,10 @@ import time
 
 from . import HAUTEUR, LARGEUR, barre, ecran, tablette
 from .alphabet import largeur, texte
-from .dessin import balayer, tracer_formes
+from .dessin import contour, tracer_formes
 from .ecoute import Ecoute
 from .page import png_gris
-from .stylet import envoyer, images_gomme, images_trait, survol
+from .stylet import envoyer, images_trait, survol
 
 GAUCHE, DROITE, HAUT, BAS = 180, 1340, 60, 1845
 TAILLES = [(45, 95), (32, 64)]              # (hauteur des majuscules, interligne), en pixels
@@ -18,6 +18,7 @@ SIGNE, GAUCHE_SIGNE = "→", 112            # « message lu », dans la marge, d
 REPONSE_TYPE = "une réponse de longueur moyenne"
 MARGE = 22                                  # vide exigé autour du texte
 NOIR = 60                                   # en dessous : encre ou texte ; le quadrillage est plus clair
+ECART = 20                                  # éclaircissement d'un pixel dont l'encre est partie
 PAS, DELAI = 5, 0.002                       # vitesse d'écriture
 
 
@@ -106,8 +107,8 @@ class Dialogue:
         traits = tracer_formes(formes)
         doc = self._preparer(carnet)
         gris = self._page_inchangee()
-        if barre.actif(gris) and any(x < barre.LARGEUR_BARRE for t in traits for x, _ in t):
-            raise tablette.ErreurTablette("la barre d'outils est ouverte : dessiner à droite de x = 60. Rien n'a été tracé")
+        if barre.actif(gris) and any(barre.recouvre(*p) for t in traits for p in t):
+            raise tablette.ErreurTablette("la barre d'outils est ouverte : dessiner à droite de x = 60 et loin de la croix. Rien n'a été tracé")
         # Si la gomme est sélectionnée, dessiner effacerait la page : essayer d'abord dans le vide.
         essai = next((t for t in traits if not _encre(gris, t)), None)
         if essai is None:
@@ -123,18 +124,27 @@ class Dialogue:
         return doc["visibleName"], self._montrer(self.actions[-1]["apres"])
 
     def gommer(self, zones, carnet=None):
-        """Efface des rectangles placés d'après la dernière image, sans changer l'outil choisi."""
-        traits = [balayer(z) for z in zones]
+        """Efface au lasso des zones placées d'après la dernière image, puis remet l'outil de l'utilisateur."""
+        traits = [contour(z) for z in zones]
+        if any(barre.recouvre(*p) for t in traits for p in t):
+            raise ValueError("zone sous la barre d'outils : rester à droite de x = 60 et loin du coin en haut à droite")
         doc = self._preparer(carnet)
-        avant = self._page_inchangee()
-        for trait in traits:
-            envoyer(images_gomme(trait))
-        time.sleep(1)
-        apres = ecran.capturer()
-        if identiques(avant, apres):
+        avant = gris = self._page_inchangee()
+        effaces, faits = [], 0
+        try:
+            with barre.ouverte() as b, b.lasso():
+                for trait in traits:
+                    self._tracer([trait])
+                    time.sleep(0.5)
+                    apres = ecran.capturer()
+                    partis = pixels_effaces(gris, apres, trait)
+                    effaces, faits, gris = effaces + partis, faits + bool(partis), apres
+        finally:
+            if faits:
+                self._noter("effacement", avant, gris, faits, None, effaces)
+        if not faits:
             raise tablette.ErreurTablette("rien n'a été effacé : il n'y avait pas d'encre à ces endroits")
-        self._noter("effacement", avant, apres, len(traits), None)
-        return doc["visibleName"], self._montrer(apres)
+        return doc["visibleName"], self._montrer(ecran.capturer())
 
     def annuler(self, carnet=None):
         """Annule notre dernière action, jamais un geste de l'utilisateur ; renvoie (action, complet, image)."""
@@ -150,12 +160,14 @@ class Dialogue:
             raise tablette.ErreurTablette("la page a changé depuis cette action : rien n'a été annulé")
 
         def defait(g):
-            return identiques(action["avant"], g) or (
-                action["premier"] is not None and not assombri(action["avant"], g, action["premier"]))
+            avant = action["avant"]
+            if action["premier"] is None:   # effacement : l'encre est-elle revenue ?
+                return sum(g[i] - avant[i] <= ECART for i in action["effaces"]) > 0.8 * len(action["effaces"])
+            return identiques(avant, g) or not assombri(avant, g, action["premier"])
         # La tablette annule du plus récent au plus ancien : tant que notre premier trait est là, la
         # prochaine annulation est la nôtre. Moitié par moitié, au cas où elle aurait compté moins de traits.
         with barre.ouverte() as b:
-            while reste and not defait(b.gris):
+            while reste and (action["premier"] is None or not defait(b.gris)):
                 fois = max(1, reste // 2) if action["premier"] else 1
                 b.annuler(fois)
                 reste -= fois
@@ -185,13 +197,13 @@ class Dialogue:
         with self.ecoute.verrou:
             return id(self.ecoute.suivi), self.ecoute.suivi.traits
 
-    def _noter(self, nom, avant, apres, traits, premier):
+    def _noter(self, nom, avant, apres, traits, premier, effaces=()):
         gestes = self._gestes()
         self.actions = [a for a in self.actions if a["gestes"] == gestes][-4:]
         with self.ecoute.verrou:
             bas = self.ecoute.suivi.bas
         self.actions.append({"nom": nom, "avant": avant, "apres": apres, "traits": traits,
-                             "premier": premier, "gestes": gestes, "bas": bas})
+                             "premier": premier, "effaces": effaces, "gestes": gestes, "bas": bas})
 
     def _page_inchangee(self):
         gris = ecran.capturer()
@@ -262,6 +274,18 @@ def identiques(a, b, tolerance=60):
             if ecarts > tolerance:
                 return False
     return True
+
+
+def pixels_effaces(avant, apres, trait):
+    """Positions des pixels dont l'encre a disparu, dans le rectangle qui contient le trait."""
+    x0, x1 = (int(f(x for x, _ in trait)) for f in (min, max))
+    y0, y1 = (int(f(y for _, y in trait)) for f in (min, max))
+    effaces = []
+    for y in range(y0, min(HAUTEUR, y1 + 1)):
+        i, j = y * LARGEUR + x0, y * LARGEUR + min(LARGEUR, x1 + 1)
+        if avant[i:j] != apres[i:j]:
+            effaces += [k for k in range(i, j) if apres[k] - avant[k] > ECART]
+    return effaces if len(effaces) > 12 else []
 
 
 def _voisinage(trait, rayon):

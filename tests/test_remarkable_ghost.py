@@ -287,6 +287,7 @@ class TabletteSimulee:
     def __init__(self, bouton="stylo"):
         self.bouton, self.genre, self.ouverte, self.menu = bouton, 1, False, False
         self.reglages = {i: [1, 0] for i in range(9)}
+        self.lasso, self.menu_gomme = True, False
         self.page, self.historique, self.encre = bytearray(b"\xff") * (LARGEUR * HAUTEUR), [], 0
 
     def carre(self, g, x, y, r, valeur=0):
@@ -306,6 +307,10 @@ class TabletteSimulee:
             for y in range(112, HAUTEUR):
                 g[y * LARGEUR:y * LARGEUR + 112] = b"\xff" * 112
             self.carre(g, *barre.BOUTONS[self.bouton], 55)
+            if self.bouton == "gomme" and self.lasso:
+                self.carre(g, 38, 486, 2, 255)
+            if self.menu_gomme:
+                self.carre(g, *barre.MODES_GOMME[self.lasso], 55)
         if self.menu:
             for y in range(112, 1180):
                 g[y * LARGEUR + 112:y * LARGEUR + 512] = b"\xff" * 400
@@ -321,15 +326,13 @@ class TabletteSimulee:
             for k in range(7):
                 genre, code, valeur = struct.unpack_from("<HHi", image, k * 16 + 8)
                 etat[genre, code] = valeur
-                if genre == 1 and code in (320, 321) and valeur:
-                    bout = code
             if etat[1, 330]:
                 trait.append((etat[3, 1] / 15725 * LARGEUR, (1 - etat[3, 0] / 20966) * HAUTEUR))
             elif trait:
-                self.geste(trait, bout)
+                self.geste(trait)
                 trait = []
 
-    def geste(self, trait, bout):
+    def geste(self, trait):
         (x, y), appui = trait[0], max(math.dist(trait[0], p) for p in trait) < 5
         pres = lambda case: max(abs(x - case[0]), abs(y - case[1])) < 50
         if appui and pres(barre.CERCLE):
@@ -340,7 +343,10 @@ class TabletteSimulee:
             for nom, case in barre.BOUTONS.items():
                 if pres(case):
                     self.menu = nom == self.bouton == "stylo" and not self.menu
+                    self.menu_gomme = nom == self.bouton == "gomme" and not self.menu_gomme
                     self.bouton = nom
+        elif appui and self.menu_gomme:
+            self.lasso = pres(barre.MODES_GOMME[1])
         elif appui and self.menu:
             for i, case in enumerate(barre.CASES_TYPES):
                 if pres(case):
@@ -351,8 +357,15 @@ class TabletteSimulee:
                     if pres(case):
                         self.reglages[self.genre][rang] = i
         else:
-            gomme = bout == stylet.GOMME or self.bouton == "gomme"
+            gomme = self.bouton == "gomme"
             avant = bytearray(self.page)
+            if gomme and self.lasso:
+                for y in range(HAUTEUR):
+                    xs = sorted(a + (y - b) * (c - a) / (d - b) for (a, b), (c, d) in zip(trait, trait[1:] + trait[:1])
+                                if (b <= y) != (d <= y))
+                    for x0, x1 in zip(xs[::2], xs[1::2]):
+                        self.page[y * LARGEUR + int(x0):y * LARGEUR + int(x1)] = b"\xff" * (int(x1) - int(x0))
+                trait = []
             for p in trait:
                 self.carre(self.page, *p, 20 if gomme else 3, 255 if gomme else self.encre)
             if avant != self.page:
@@ -411,7 +424,8 @@ class Outils(unittest.TestCase):
         d.lire()
         d.dessiner([{"forme": "ligne", "points": [[100, 300], [600, 300]]}, {"forme": "ligne", "points": [[100, 500], [600, 500]]}])
         dessin = bytes(t.page)
-        d.gommer([[200, 280, 400, 320], [300, 700, 400, 800]])
+        d.gommer([[[200, 280], [400, 320]], [[300, 700], [400, 800]]])
+        self.assertEqual((t.bouton, t.ouverte), ("stylo", False))
         self.assertEqual([t.page[600 * LARGEUR + x] for x in (300, 600, 1000)], [0, 255, 0])
         self.assertEqual(t.page[1000 * LARGEUR + 600], 0)
         self.assertEqual(d.annuler()[:2], ("effacement", True))
@@ -439,7 +453,7 @@ class Outils(unittest.TestCase):
         t.encre = 230
         d.lire()
         d.dessiner([{"forme": "ligne", "points": [[100, 300], [600, 300]]}])
-        d.gommer([[200, 280, 400, 320]])
+        d.gommer([[[200, 280], [400, 320]]])
         self.assertEqual([d.annuler()[:2], d.annuler()[:2]], [("effacement", True), ("dessin", True)])
         self.assertEqual(set(t.page), {255})
 
@@ -447,7 +461,26 @@ class Outils(unittest.TestCase):
         _, d = self.preparer()
         d.lire()
         with self.assertRaisesRegex(tablette.ErreurTablette, "rien n'a été effacé"):
-            d.gommer([[200, 280, 400, 320]])
+            d.gommer([[[200, 280], [400, 320]]])
+        self.assertEqual(d.actions, [])
+
+    def test_lasso_de_forme_libre_et_mode_de_gomme_remis(self):
+        t, d = self.preparer("gomme")
+        t.lasso = False
+        for x in (400, 1000):
+            t.carre(t.page, x, 1000, 30)
+        d.lire()
+        d.gommer([[[150, 450], [300, 450], [150, 600]]])        # triangle autour du premier carré
+        self.assertEqual([t.page[1000 * LARGEUR + x] for x in (400, 1000)], [255, 0])
+        self.assertEqual((t.bouton, t.lasso, t.ouverte, t.menu_gomme), ("gomme", False, False, False))
+        self.assertEqual(d.annuler()[:2], ("effacement", True))
+        self.assertEqual(t.page[1000 * LARGEUR + 400], 0)
+
+    def test_zones_refusees(self):
+        _, d = self.preparer()
+        for zone in ([[200, 200]], [[200, 200], [200, 300]], [[20, 200], [200, 300]], [[600, 20], [690, 60]], [[100, 100], [800, 200]]):
+            with self.assertRaises(ValueError):
+                d.gommer([zone])
 
 
 class Mcp(unittest.TestCase):
