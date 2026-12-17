@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from remarkable_ghost import HAUTEUR, LARGEUR, cli, dialogue, ecoute, ecran, mcp, stylet, tablette
+from remarkable_ghost import HAUTEUR, LARGEUR, cli, dessin, dialogue, ecoute, ecran, mcp, stylet, tablette
 from remarkable_ghost.alphabet import GLYPHES, annotations, texte
 from remarkable_ghost.page import ENTETE, TAILLE_ENTETE, ecrire_png, lire_traits
 from remarkable_ghost.stylet import images_trait
@@ -216,7 +216,8 @@ class Conversation(unittest.TestCase):
             signe = [struct.unpack_from("<HHi", i, 3 * 16 + 8)[2] / 15725 * LARGEUR for i in envoyes]
             self.assertLess(max(signe), dialogue.GAUCHE - dialogue.MARGE)      # ne gêne pas la réponse
             self.assertIsNone(d.attendre(0, 0))
-            self.assertEqual(d.repondre("Oui"), ("T", True))
+            with patch.object(d, "_verifier_encre"):
+                self.assertEqual(d.repondre("Oui"), ("T", True))
             self.assertGreater(e.suivi.bas, 600)
             self.assertTrue(envoyes)
 
@@ -224,6 +225,49 @@ class Conversation(unittest.TestCase):
         lignes = dialogue.couper("un mot " * 30 + "\nfin", 45)
         self.assertGreater(len(lignes), 2)
         self.assertEqual(lignes[-1], "fin")
+
+
+class Dessin(unittest.TestCase):
+    def test_toutes_les_formes(self):
+        for genre, n in dessin.MINIMUM.items():
+            with self.subTest(genre):
+                traits = dessin.tracer_formes([{"forme": genre, "points": [[100, 200], [300, 260], [350, 400]][:n], "texte": "Oui"}])
+                for t in traits:
+                    images_trait(t)
+                with self.assertRaises(ValueError):
+                    dessin.tracer_formes([{"forme": genre, "points": []}])
+
+    def test_rectangle_a_l_echelle_de_l_ecran(self):
+        points = [p for t in dessin.tracer_formes([{"forme": "rectangle", "points": [[100, 200], [300, 260]]}]) for p in t]
+        self.assertEqual((min(points), max(points)), ((200, 400), (600, 520)))
+
+    def test_refuse_hors_ecran_bouton_et_trop_long(self):
+        for points in ([[100, 100], [800, 100]], [[10, 10], [200, 200]], [[100, 100], [600, 900]] * 60):
+            with self.assertRaises(ValueError):
+                dessin.tracer_formes([{"forme": "ligne", "points": points}])
+
+    def test_refuse_si_la_page_a_bouge(self):
+        avant = page_avec((300, 400))
+        self.assertFalse(dialogue.page_changee(avant, page_avec((300, 400), (700, 800))))
+        d = dialogue.Dialogue(ecoute.Ecoute())
+        formes = [{"forme": "ligne", "points": [[100, 100], [200, 100]]}]
+        with patch.object(d, "_preparer", return_value={"visibleName": "T"}), patch.object(d, "_tracer") as tracer, \
+                patch.object(dialogue.time, "sleep"), patch.object(ecran, "capturer", return_value=page_avec((600, 700))):
+            for vu in (None, avant):
+                d.vu = vu
+                with self.assertRaisesRegex(tablette.ErreurTablette, "lire_page"):
+                    d.dessiner(formes)
+            tracer.assert_not_called()
+            d.vu = page_avec((600, 700))
+            with self.assertRaisesRegex(tablette.ErreurTablette, "stylo"):        # gomme : un seul trait d'essai
+                d.dessiner(formes + [{"forme": "ligne", "points": [[100, 320], [200, 320]]}])
+            self.assertEqual(tracer.call_args[0][0], [[(200, 200), (400, 200)]])
+            with self.assertRaisesRegex(tablette.ErreurTablette, "zone vide"):
+                d.dessiner([{"forme": "ligne", "points": [[100, 320], [200, 320]]}])
+            tracer.reset_mock()
+            d._verifier_encre = lambda trait: None
+            self.assertTrue(d.dessiner(formes)[1].startswith(b"\x89PNG"))
+            tracer.assert_called_once()
 
 
 class Mcp(unittest.TestCase):
@@ -238,7 +282,7 @@ class Mcp(unittest.TestCase):
         r = self.demander("initialize", protocolVersion="2025-03-26")
         self.assertEqual(r["result"]["protocolVersion"], "2025-03-26")
         noms = [o["name"] for o in self.demander("tools/list")["result"]["tools"]]
-        self.assertEqual(noms, ["lire_page", "attendre_message", "repondre"])
+        self.assertEqual(noms, ["lire_page", "attendre_message", "repondre", "dessiner"])
         self.assertIn("error", self.demander("inconnue"))
 
     def test_resultat_et_erreur(self):

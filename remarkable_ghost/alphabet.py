@@ -96,7 +96,7 @@ ESPACE, APPROCHE = 5.5, 2.2          # blanc entre les mots, entre les lettres
 EQUIVALENTS = {"’": "'", "−": "-", "–": "-", "*": "×"}
 
 
-def _lisser(p, n=6):
+def lisser(p, n=6):
     """Courbe de Catmull-Rom passant par tous les points."""
     q = [p[0], *p, p[-1]]
     sortie = [p[0]]
@@ -113,7 +113,7 @@ def _decoder(dessin):
     for morceau in dessin.split(";"):
         pts = [tuple(map(float, m.split(","))) for m in morceau.lstrip("~").split()]
         if morceau[0] == "~":
-            traits.append(_lisser(pts))
+            traits.append(lisser(pts))
         else:                       # un trait par segment : coins nets malgré le lissage de la tablette
             traits += [[a, b] for a, b in zip(pts, pts[1:])]
     return traits

@@ -16,7 +16,8 @@ L'utilisateur attend devant sa tablette : réponds vite, sans commenter entre de
 Les images montrent l'écran réel, texte imprimé compris : sers-t'en pour parler du passage affiché.
 Réponses très courtes, une à trois lignes d'environ 40 caractères, surtout dans un livre où la place manque.
 Les explications longues vont dans la conversation. N'écris que si l'utilisateur a demandé à discuter
-sur la tablette."""
+sur la tablette.
+Pour corriger un exercice ou expliquer par un schéma, dessiner place des formes où tu veux."""
 
 CARNET = {"type": "string", "description": "Nom exact du document attendu : refuse d'écrire si un autre est ouvert. Facultatif."}
 OUTILS = [
@@ -39,6 +40,24 @@ OUTILS = [
          "attendre": {"type": "integer", "minimum": 0, "maximum": 600, "default": 0,
                       "description": "Après l'écriture, secondes d'attente du message suivant. 300 pour discuter."},
          "carnet": CARNET}}},
+    {"name": "dessiner", "annotations": {"readOnlyHint": False, "destructiveHint": False},
+     "description": "Dessine au stylet sur la page affichée : entourer, souligner, relier, faire un schéma ou une "
+                    "courbe. Positions en pixels de la dernière image reçue (702 × 936, origine en haut à gauche), "
+                    "donc appeler lire_page avant si besoin. Peut recouvrir ce qui est écrit : viser avec soin ; au moins un trait doit passer dans le vide. "
+                    "Renvoie l'image du résultat, à vérifier.",
+     "inputSchema": {"type": "object", "required": ["formes"], "properties": {
+         "formes": {"type": "array", "minItems": 1, "maxItems": 100, "items": {
+             "type": "object", "required": ["forme", "points"], "properties": {
+                 "forme": {"type": "string", "enum": ["ligne", "fleche", "rectangle", "ellipse", "courbe", "texte"]},
+                 "points": {"type": "array", "minItems": 1, "maxItems": 300,
+                            "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                            "description": "ligne, fleche : points reliés, la pointe au dernier. rectangle, ellipse : "
+                                           "deux coins opposés du cadre. courbe : points où passer, au moins 3. "
+                                           "texte : un point, début de la ligne de base."},
+                 "texte": {"type": "string", "description": "Pour « texte » : une ligne."},
+                 "hauteur": {"type": "number", "minimum": 8, "maximum": 100, "default": 20,
+                             "description": "Pour « texte » : hauteur des majuscules."}}}},
+         "carnet": CARNET}}},
 ]
 
 
@@ -59,6 +78,9 @@ class Serveur:
         if nom == "lire_page":
             nom, image = d.lire()
             return (f"Écran : « {nom} »." if nom else "Écran : aucun document ouvert."), image
+        if nom == "dessiner":
+            titre, image = d.dessiner(args["formes"], args.get("carnet"))
+            return f"Dessin tracé dans « {titre} ». Vérifie sur l'image qu'il est bien placé.", image
         debut, attente = "", args.get("delai", 120)
         if nom == "repondre":
             nom, dessous = d.repondre(args["message"], args.get("carnet"))

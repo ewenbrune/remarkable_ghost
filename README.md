@@ -39,7 +39,7 @@ python3 -m remarkable_ghost tracer exemples/essai.json --carnet "Mon carnet"
 
 ### Discuter avec Claude (MCP)
 
-Le serveur fournit trois outils : `lire_page`, `attendre_message` et `repondre`. Exemple de `.mcp.json` sous Linux :
+Le serveur fournit quatre outils : `lire_page`, `attendre_message`, `repondre` et `dessiner` (lignes, flèches, rectangles, ellipses, courbes, texte à une position donnée). Exemple de `.mcp.json` sous Linux :
 
 ```json
 {
@@ -59,7 +59,13 @@ Demandez ensuite à Claude : « discutons sur la tablette ». Claude suit le car
 
 Claude voit l'écran tel qu'il est, texte imprimé d'un livre compris. La réponse va dans une zone vide, si possible sous votre message, en plus petit s'il le faut ; si la place manque, rien n'est écrit.
 
-La capture lit la mémoire de l'interface de la tablette, sans la modifier. Essayée avec la version 3.29, elle peut cesser de marcher après une mise à jour.
+La capture lit la mémoire de l'interface de la tablette, sans la modifier.
+
+Contrairement à `repondre`, `dessiner` peut passer sur ce qui est écrit, pour entourer ou souligner. Il refuse de tracer si la page a bougé depuis la dernière image.
+
+Gardez un **stylo** sélectionné sur la tablette : avec la gomme, les traits simulés effaceraient. L'outil essaie donc d'abord un trait dans une zone vide et s'arrête s'il n'apparaît pas.
+
+Essayée avec la version 3.29, la capture peut cesser de marcher après une mise à jour.
 
 ### Annotations
 

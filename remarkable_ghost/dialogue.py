@@ -7,6 +7,7 @@ import time
 
 from . import HAUTEUR, LARGEUR, ecran, tablette
 from .alphabet import largeur, texte
+from .dessin import tracer_formes
 from .ecoute import Ecoute
 from .page import png_gris
 from .stylet import envoyer, images_trait, survol
@@ -23,11 +24,16 @@ PAS, DELAI = 5, 0.002                       # vitesse d'écriture
 class Dialogue:
     def __init__(self, ecoute=None):
         self.ecoute = ecoute or Ecoute()
+        self.vu = None                      # dernier écran montré à Claude
+
+    def _montrer(self, gris):
+        self.vu = gris
+        return png_gris(*ecran.reduire(gris))
 
     def lire(self):
         """Renvoie (nom du document ouvert, image PNG de l'écran)."""
         self.ecoute.demarrer()
-        return self._nom(), png_gris(*ecran.reduire(ecran.capturer()))
+        return self._nom(), self._montrer(ecran.capturer())
 
     @staticmethod
     def _nom():
@@ -51,7 +57,7 @@ class Dialogue:
                 if not etat.connu or etat.ident:        # sinon : appuis dans la liste des documents
                     gris = ecran.capturer()
                     self._signaler(gris)
-                    return png_gris(*ecran.reduire(gris))
+                    return self._montrer(gris)
             if time.monotonic() >= fin:
                 return None
             time.sleep(0.2)
@@ -76,13 +82,10 @@ class Dialogue:
         Renvoie (nom du document, traits sous le dernier message ou non).
         """
         couper(message, TAILLES[0][0])      # refuse un caractère inconnu avant de toucher à la page
-        self.ecoute.demarrer()
-        doc = tablette.trouver(carnet)
-        tablette.exiger_affiche(doc)
-        self._attendre_stylet_leve()
+        doc = self._preparer(carnet)
         with self.ecoute.verrou:
             bas = self.ecoute.suivi.bas
-        place = chercher_place(ecran.capturer(), message, bas)
+        place = chercher_place(ecran.capturer(), message, bas)      # zone vide : rien à y gommer
         if place is None:
             raise tablette.ErreurTablette(
                 "pas assez de place vide à l'écran : raccourcir le message, ou demander à l'utilisateur "
@@ -90,9 +93,52 @@ class Dialogue:
         lignes, y, corps, interligne = place
         sortie = [t for i, ligne in enumerate(lignes) for t in texte(ligne, GAUCHE, y + i * interligne, corps)]
         self._tracer(sortie)
+        self._verifier_encre(sortie[0])
         with self.ecoute.verrou:
             self.ecoute.suivi.bas = y + (len(lignes) - 1) * interligne + corps * 0.3
         return doc["visibleName"], bas is None or y > bas
+
+    def dessiner(self, formes, carnet=None):
+        """Trace des formes placées d'après la dernière image ; renvoie (nom, image du résultat)."""
+        traits = tracer_formes(formes)
+        doc = self._preparer(carnet)
+        gris = ecran.capturer()
+        if self.vu is None or page_changee(self.vu, gris):
+            raise tablette.ErreurTablette(
+                "l'écran a changé depuis la dernière image, les positions seraient fausses : "
+                "rappeler lire_page, puis dessiner. Rien n'a été tracé")
+        # Si la gomme est sélectionnée, dessiner effacerait la page : essayer d'abord dans le vide.
+        essai = next((t for t in traits if not _encre(gris, t)), None)
+        if essai is None:
+            raise tablette.ErreurTablette(
+                "toutes les formes passent sur du texte, impossible de vérifier d'abord que le stylet écrit : "
+                "ajouter une forme qui commence dans une zone vide. Rien n'a été tracé")
+        self._tracer([essai])
+        self._verifier_encre(essai)
+        traits.remove(essai)
+        if traits:
+            self._tracer(traits)
+        time.sleep(1)                       # le temps que la tablette affiche les derniers traits
+        return doc["visibleName"], self._montrer(ecran.capturer())
+
+    @staticmethod
+    def _verifier_encre(trait, essais=4):
+        """Contrôle à l'écran que le trait a bien laissé de l'encre."""
+        for _ in range(essais):
+            time.sleep(0.4)
+            if _encre(ecran.capturer(), trait):
+                return
+        raise tablette.ErreurTablette(
+            "le trait n'apparaît pas à l'écran : un autre outil que le stylet est sans doute sélectionné (gomme, "
+            "sélection) ou un menu est ouvert. Demander à l'utilisateur de choisir un stylo. Rien n'est écrit")
+
+    def _preparer(self, carnet):
+        """Vérifie que le bon document est à l'écran et que le stylet est levé."""
+        self.ecoute.demarrer()
+        doc = tablette.trouver(carnet)
+        tablette.exiger_affiche(doc)
+        self._attendre_stylet_leve()
+        return doc
 
     def _attendre_stylet_leve(self, limite=15):
         fin = time.monotonic() + limite
@@ -102,6 +148,28 @@ class Dialogue:
                     return
             time.sleep(0.2)
         raise tablette.ErreurTablette("le stylet est toujours près de l'écran : demander de le lever")
+
+
+def page_changee(avant, apres, pas=7):
+    """Vrai si l'encre vue avant n'est plus en place : page tournée, défilée ou zoomée.
+
+    Des traits ajoutés depuis ne comptent pas.
+    """
+    encre = [i for i in range(0, len(avant), pas) if avant[i] < NOIR]
+    return sum(apres[i] >= NOIR for i in encre) > 0.2 * len(encre)
+
+
+def _encre(gris, trait, rayon=4):
+    """Vrai s'il y a de l'encre sur le trait ou tout près."""
+    for (ax, ay), (bx, by) in zip(trait, trait[1:]):
+        n = max(1, int(max(abs(bx - ax), abs(by - ay)) / 4))
+        for k in range(n + 1):
+            x, y = int(ax + (bx - ax) * k / n), int(ay + (by - ay) * k / n)
+            x0, x1 = max(0, x - rayon), min(LARGEUR, x + rayon + 1)
+            for ligne in range(max(0, y - rayon), min(HAUTEUR, y + rayon + 1)):
+                if x0 < x1 and _occupe(gris, ligne, x0, x1):
+                    return True
+    return False
 
 
 def _occupe(gris, y, x0, x1):
