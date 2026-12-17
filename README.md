@@ -55,7 +55,7 @@ Le serveur fournit trois outils : `lire_page`, `attendre_message` et `repondre`.
 
 Si Claude tourne sous Windows et l'outil dans WSL, la commande devient `wsl.exe`, avec les arguments `--cd /chemin/linux/remarkable_ghost -e python3 -m remarkable_ghost.mcp`.
 
-Demandez ensuite à Claude : « discutons sur la tablette ». Claude suit le carnet ouvert à l'écran. Laissez-le ouvert et levez le stylet après chaque message. Le stylet est écouté en direct : un message est lu environ 3 secondes après le dernier trait.
+Demandez ensuite à Claude : « discutons sur la tablette ». Claude suit le carnet ouvert à l'écran. Laissez-le ouvert et levez le stylet après chaque message. Le stylet est écouté en direct : un message est lu environ 3 secondes après le dernier trait. Une flèche dans la marge montre alors que Claude l'a lu et prépare sa réponse.
 
 Claude voit l'écran tel qu'il est, texte imprimé d'un livre compris. La réponse va dans une zone vide, si possible sous votre message, en plus petit s'il le faut ; si la place manque, rien n'est écrit.
 

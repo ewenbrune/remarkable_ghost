@@ -13,6 +13,8 @@ from .stylet import envoyer, images_trait, survol
 
 GAUCHE, DROITE, HAUT, BAS = 180, 1340, 60, 1845
 TAILLES = [(45, 95), (32, 64)]              # (hauteur des majuscules, interligne), en pixels
+SIGNE, GAUCHE_SIGNE = "→", 112            # « message lu », dans la marge, devant la future réponse
+REPONSE_TYPE = "une réponse de longueur moyenne"
 MARGE = 22                                  # vide exigé autour du texte
 NOIR = 60                                   # en dessous : encre ou texte ; le quadrillage est plus clair
 PAS, DELAI = 5, 0.002                       # vitesse d'écriture
@@ -33,7 +35,10 @@ class Dialogue:
         return tablette.trouver()["visibleName"] if etat.ident or not etat.connu else None
 
     def attendre(self, delai=120, silence=2.5):
-        """Attend que l'utilisateur écrive puis s'arrête ; renvoie l'image de l'écran, ou None."""
+        """Attend que l'utilisateur écrive puis s'arrête ; renvoie l'image de l'écran, ou None.
+
+        Une flèche dans la marge lui montre aussitôt que son message est lu.
+        """
         fin = time.monotonic() + delai
         while True:
             self.ecoute.demarrer()
@@ -44,10 +49,26 @@ class Dialogue:
             if fini:
                 etat = tablette.affichage()
                 if not etat.connu or etat.ident:        # sinon : appuis dans la liste des documents
-                    return png_gris(*ecran.reduire(ecran.capturer()))
+                    gris = ecran.capturer()
+                    self._signaler(gris)
+                    return png_gris(*ecran.reduire(gris))
             if time.monotonic() >= fin:
                 return None
             time.sleep(0.2)
+
+    def _signaler(self, gris):
+        """Trace la flèche devant l'endroit où la réponse commencera, si la marge y est libre."""
+        with self.ecoute.verrou:
+            bas, proche = self.ecoute.suivi.bas, self.ecoute.suivi.proche
+        place = None if proche else chercher_place(gris, REPONSE_TYPE, bas)
+        if place:
+            _, y, corps, _ = place
+            if not any(_occupe(gris, ligne, GAUCHE_SIGNE - 10, GAUCHE - MARGE) for ligne in range(y - corps, y)):
+                self._tracer(texte(SIGNE, GAUCHE_SIGNE, y, corps))
+
+    @staticmethod
+    def _tracer(traits):
+        envoyer(survol(*traits[0][0]) + [i for t in traits for i in images_trait(t, PAS)], DELAI)
 
     def repondre(self, message, carnet=None):
         """Écrit `message` dans une zone vide, de préférence sous le dernier message.
@@ -68,7 +89,7 @@ class Dialogue:
                 "d'aller sur une page plus vide. Rien n'a été écrit")
         lignes, y, corps, interligne = place
         sortie = [t for i, ligne in enumerate(lignes) for t in texte(ligne, GAUCHE, y + i * interligne, corps)]
-        envoyer(survol(*sortie[0][0]) + [i for t in sortie for i in images_trait(t, PAS)], DELAI)
+        self._tracer(sortie)
         with self.ecoute.verrou:
             self.ecoute.suivi.bas = y + (len(lignes) - 1) * interligne + corps * 0.3
         return doc["visibleName"], bas is None or y > bas
@@ -83,20 +104,26 @@ class Dialogue:
         raise tablette.ErreurTablette("le stylet est toujours près de l'écran : demander de le lever")
 
 
+def _occupe(gris, y, x0, x1):
+    return min(gris[y * LARGEUR + x0:y * LARGEUR + x1]) < NOIR
+
+
 def chercher_place(gris, message, bas=None):
     """(lignes, ligne de base de la première, hauteur, interligne), ou None si rien ne convient.
 
-    Sous le dernier message d'abord, quitte à écrire plus petit ; sinon la première zone vide.
+    Sous le dernier message d'abord (ou, s'il n'est pas connu, sous tout ce qui est à l'écran),
+    quitte à écrire plus petit ; sinon la première zone vide.
     """
-    for depart in ([bas] if bas is not None else []) + [HAUT]:
+    if bas is None:
+        bas = next((y for y in range(BAS, HAUT, -1) if _occupe(gris, y, GAUCHE - MARGE, DROITE)), HAUT)
+    for depart in (bas, HAUT):
         for corps, interligne in TAILLES:
             lignes = couper(message, corps)
             x1 = min(LARGEUR, int(GAUCHE + max(largeur(ligne, corps) for ligne in lignes)) + MARGE)
             hauteur = int(corps + (len(lignes) - 1) * interligne + corps * 0.3) + 2 * MARGE
             vides = 0
             for y in range(max(0, int(depart)), min(BAS, HAUTEUR)):
-                occupe = min(gris[y * LARGEUR + GAUCHE - MARGE:y * LARGEUR + x1]) < NOIR
-                vides = 0 if occupe else vides + 1
+                vides = 0 if _occupe(gris, y, GAUCHE - MARGE, x1) else vides + 1
                 if vides == hauteur:
                     return lignes, y - hauteur + 1 + MARGE + corps, corps, interligne
     return None

@@ -182,6 +182,22 @@ class Conversation(unittest.TestCase):
         self.assertEqual((lignes, corps), (["Oui"], 45))
         self.assertGreater(y - corps, 900)
 
+    def test_message_mal_situe_repond_sous_tout_le_reste(self):
+        y = dialogue.chercher_place(page_avec((300, 400), (700, 800)), "Oui")[1]
+        self.assertGreater(y, 800)
+
+    def test_fleche_devant_la_reponse(self):
+        g = page_avec((300, 400), (700, 800))
+        d = dialogue.Dialogue(ecoute.Ecoute())
+        with patch.object(d, "_tracer") as tracer:
+            d._signaler(g)
+            ys = [y for t in tracer.call_args[0][0] for _, y in t]
+            attendu = dialogue.chercher_place(g, "Oui")[1]
+            self.assertTrue(attendu - 45 < min(ys) and max(ys) <= attendu)
+            d.ecoute.suivi.proche = True
+            d._signaler(g)
+            tracer.assert_called_once()
+
     def test_ecrit_plus_petit_ou_ailleurs_si_la_place_manque(self):
         self.assertEqual(dialogue.chercher_place(page_avec((0, 1750)), "Oui", bas=1750)[2], 32)
         self.assertLess(dialogue.chercher_place(page_avec((1000, 1872)), "Oui", bas=1800)[1], 1000)
@@ -197,6 +213,8 @@ class Conversation(unittest.TestCase):
             d = dialogue.Dialogue(e)
             ecrire(e.suivi, [(200, 500), (240, 560)])
             self.assertTrue(d.attendre(0, 0).startswith(b"\x89PNG"))
+            signe = [struct.unpack_from("<HHi", i, 3 * 16 + 8)[2] / 15725 * LARGEUR for i in envoyes]
+            self.assertLess(max(signe), dialogue.GAUCHE - dialogue.MARGE)      # ne gêne pas la réponse
             self.assertIsNone(d.attendre(0, 0))
             self.assertEqual(d.repondre("Oui"), ("T", True))
             self.assertGreater(e.suivi.bas, 600)
