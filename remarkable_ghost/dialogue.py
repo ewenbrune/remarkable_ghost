@@ -5,12 +5,12 @@ montre alors l'écran tel qu'il est, texte imprimé compris.
 """
 import time
 
-from . import HAUTEUR, LARGEUR, ecran, tablette
+from . import HAUTEUR, LARGEUR, barre, ecran, tablette
 from .alphabet import largeur, texte
-from .dessin import tracer_formes
+from .dessin import balayer, tracer_formes
 from .ecoute import Ecoute
 from .page import png_gris
-from .stylet import envoyer, images_trait, survol
+from .stylet import envoyer, images_gomme, images_trait, survol
 
 GAUCHE, DROITE, HAUT, BAS = 180, 1340, 60, 1845
 TAILLES = [(45, 95), (32, 64)]              # (hauteur des majuscules, interligne), en pixels
@@ -25,6 +25,8 @@ class Dialogue:
     def __init__(self, ecoute=None):
         self.ecoute = ecoute or Ecoute()
         self.vu = None                      # dernier écran montré à Claude
+        self.barre = barre.Barre()
+        self.actions = []                   # nos dernières actions, pour les annuler
 
     def _montrer(self, gris):
         self.vu = gris
@@ -45,6 +47,7 @@ class Dialogue:
 
         Une flèche dans la marge lui montre aussitôt que son message est lu.
         """
+        self._rendre_outil()
         fin = time.monotonic() + delai
         while True:
             self.ecoute.demarrer()
@@ -85,15 +88,15 @@ class Dialogue:
         doc = self._preparer(carnet)
         with self.ecoute.verrou:
             bas = self.ecoute.suivi.bas
-        place = chercher_place(ecran.capturer(), message, bas)      # zone vide : rien à y gommer
+        avant = ecran.capturer()
+        place = chercher_place(avant, message, bas)     # zone vide : rien à y gommer
         if place is None:
             raise tablette.ErreurTablette(
                 "pas assez de place vide à l'écran : raccourcir le message, ou demander à l'utilisateur "
                 "d'aller sur une page plus vide. Rien n'a été écrit")
         lignes, y, corps, interligne = place
         sortie = [t for i, ligne in enumerate(lignes) for t in texte(ligne, GAUCHE, y + i * interligne, corps)]
-        self._tracer(sortie)
-        self._verifier_encre(sortie[0])
+        self._noter("réponse", avant, self._ecrire(avant, sortie), len(sortie), sortie[0])
         with self.ecoute.verrou:
             self.ecoute.suivi.bas = y + (len(lignes) - 1) * interligne + corps * 0.3
         return doc["visibleName"], bas is None or y > bas
@@ -102,35 +105,124 @@ class Dialogue:
         """Trace des formes placées d'après la dernière image ; renvoie (nom, image du résultat)."""
         traits = tracer_formes(formes)
         doc = self._preparer(carnet)
-        gris = ecran.capturer()
-        if self.vu is None or page_changee(self.vu, gris):
-            raise tablette.ErreurTablette(
-                "l'écran a changé depuis la dernière image, les positions seraient fausses : "
-                "rappeler lire_page, puis dessiner. Rien n'a été tracé")
+        gris = self._page_inchangee()
+        if barre.actif(gris) and any(x < barre.LARGEUR_BARRE for t in traits for x, _ in t):
+            raise tablette.ErreurTablette("la barre d'outils est ouverte : dessiner à droite de x = 60. Rien n'a été tracé")
         # Si la gomme est sélectionnée, dessiner effacerait la page : essayer d'abord dans le vide.
         essai = next((t for t in traits if not _encre(gris, t)), None)
         if essai is None:
             raise tablette.ErreurTablette(
                 "toutes les formes passent sur du texte, impossible de vérifier d'abord que le stylet écrit : "
                 "ajouter une forme qui commence dans une zone vide. Rien n'a été tracé")
-        self._tracer([essai])
-        self._verifier_encre(essai)
+        self._noter("dessin", gris, self._ecrire(gris, [essai]), len(traits), essai)
         traits.remove(essai)
         if traits:
             self._tracer(traits)
         time.sleep(1)                       # le temps que la tablette affiche les derniers traits
-        return doc["visibleName"], self._montrer(ecran.capturer())
+        self.actions[-1]["apres"] = ecran.capturer()
+        return doc["visibleName"], self._montrer(self.actions[-1]["apres"])
+
+    def gommer(self, zones, carnet=None):
+        """Efface des rectangles placés d'après la dernière image, sans changer l'outil choisi."""
+        traits = [balayer(z) for z in zones]
+        doc = self._preparer(carnet)
+        avant = self._page_inchangee()
+        for trait in traits:
+            envoyer(images_gomme(trait))
+        time.sleep(1)
+        apres = ecran.capturer()
+        if identiques(avant, apres):
+            raise tablette.ErreurTablette("rien n'a été effacé : il n'y avait pas d'encre à ces endroits")
+        self._noter("effacement", avant, apres, len(traits), None)
+        return doc["visibleName"], self._montrer(apres)
+
+    def annuler(self, carnet=None):
+        """Annule notre dernière action, jamais un geste de l'utilisateur ; renvoie (action, complet, image)."""
+        self._preparer(carnet)
+        if not self.actions:
+            raise tablette.ErreurTablette("aucune action récente à annuler")
+        action, reste = self.actions[-1], self.actions[-1]["traits"]
+        if self._gestes() != action["gestes"]:
+            self.actions.clear()
+            raise tablette.ErreurTablette("l'utilisateur a écrit depuis : annuler effacerait son travail. Utiliser gommer")
+        gris = ecran.capturer()
+        if page_changee(action["apres"], gris):
+            raise tablette.ErreurTablette("la page a changé depuis cette action : rien n'a été annulé")
+
+        def defait(g):
+            return identiques(action["avant"], g) or (
+                action["premier"] is not None and not assombri(action["avant"], g, action["premier"]))
+        # La tablette annule du plus récent au plus ancien : tant que notre premier trait est là, la
+        # prochaine annulation est la nôtre. Moitié par moitié, au cas où elle aurait compté moins de traits.
+        with barre.ouverte() as b:
+            while reste and not defait(b.gris):
+                fois = max(1, reste // 2) if action["premier"] else 1
+                b.annuler(fois)
+                reste -= fois
+        self.actions.pop()
+        with self.ecoute.verrou:
+            self.ecoute.suivi.bas = action["bas"]
+        gris = ecran.capturer()
+        return action["nom"], defait(gris), self._montrer(gris)
+
+    def choisir_outil(self, genre, epaisseur=None, couleur=None, carnet=None):
+        """Change d'outil ; celui de l'utilisateur est remis avant d'attendre son prochain message."""
+        barre.verifier(genre, epaisseur, couleur)
+        self._preparer(carnet)
+        self.barre.choisir(genre, epaisseur, couleur)
+
+    def _rendre_outil(self):
+        if self.barre.origine is None:
+            return
+        self.ecoute.demarrer()
+        try:
+            self._attendre_stylet_leve(3)
+            self.barre.restaurer()
+        except tablette.ErreurTablette:
+            pass                            # l'utilisateur écrit déjà : on réessaiera la prochaine fois
+
+    def _gestes(self):
+        with self.ecoute.verrou:
+            return id(self.ecoute.suivi), self.ecoute.suivi.traits
+
+    def _noter(self, nom, avant, apres, traits, premier):
+        gestes = self._gestes()
+        self.actions = [a for a in self.actions if a["gestes"] == gestes][-4:]
+        with self.ecoute.verrou:
+            bas = self.ecoute.suivi.bas
+        self.actions.append({"nom": nom, "avant": avant, "apres": apres, "traits": traits,
+                             "premier": premier, "gestes": gestes, "bas": bas})
+
+    def _page_inchangee(self):
+        gris = ecran.capturer()
+        if self.vu is None or page_changee(self.vu, gris):
+            raise tablette.ErreurTablette(
+                "l'écran a changé depuis la dernière image, les positions seraient fausses : "
+                "rappeler lire_page, puis recommencer. Rien n'a été tracé")
+        return gris
+
+    def _ecrire(self, avant, traits):
+        """Trace et contrôle que l'encre apparaît, en repassant au stylo si un autre outil est choisi."""
+        self._tracer(traits)
+        apres = self._encre_posee(avant, traits[0])
+        if apres is None and self.barre.revenir_au_stylo():
+            self._tracer(traits)
+            apres = self._encre_posee(avant, traits[0])
+        if apres is None:
+            raise tablette.ErreurTablette(
+                "le trait n'apparaît pas à l'écran alors qu'un stylo est sélectionné : un menu est peut-être ouvert. "
+                "Regarder avec lire_page. Rien n'est écrit")
+        return apres
 
     @staticmethod
-    def _verifier_encre(trait, essais=4):
-        """Contrôle à l'écran que le trait a bien laissé de l'encre."""
+    def _encre_posee(avant, trait, essais=4):
+        """Capture où le trait est visible, ou None."""
         for _ in range(essais):
             time.sleep(0.4)
-            if _encre(ecran.capturer(), trait):
-                return
-        raise tablette.ErreurTablette(
-            "le trait n'apparaît pas à l'écran : un autre outil que le stylet est sans doute sélectionné (gomme, "
-            "sélection) ou un menu est ouvert. Demander à l'utilisateur de choisir un stylo. Rien n'est écrit")
+            apres = ecran.capturer()
+            if assombri(avant, apres, trait):
+                return apres
+        return None
 
     def _preparer(self, carnet):
         """Vérifie que le bon document est à l'écran et que le stylet est levé."""
@@ -155,21 +247,42 @@ def page_changee(avant, apres, pas=7):
 
     Des traits ajoutés depuis ne comptent pas.
     """
-    encre = [i for i in range(0, len(avant), pas) if avant[i] < NOIR]
+    encre = [i for i in range(90 * LARGEUR, len(avant), pas)
+             if avant[i] < NOIR and i % LARGEUR >= barre.LARGEUR_BARRE]        # la barre peut s'ouvrir ou se fermer
     return sum(apres[i] >= NOIR for i in encre) > 0.2 * len(encre)
 
 
-def _encre(gris, trait, rayon=4):
-    """Vrai s'il y a de l'encre sur le trait ou tout près."""
+def identiques(a, b, tolerance=60):
+    """Même page, barre d'outils mise à part ; le quadrillage peut être redessiné avec de petits écarts."""
+    ecarts = 0
+    for y in range(90, HAUTEUR):
+        la, lb = (g[y * LARGEUR + barre.LARGEUR_BARRE:(y + 1) * LARGEUR] for g in (a, b))
+        if la != lb:
+            ecarts += sum(abs(p - q) > 8 for p, q in zip(la, lb))
+            if ecarts > tolerance:
+                return False
+    return True
+
+
+def _voisinage(trait, rayon):
+    """Morceaux de lignes (début, fin) de l'image autour du trait."""
     for (ax, ay), (bx, by) in zip(trait, trait[1:]):
         n = max(1, int(max(abs(bx - ax), abs(by - ay)) / 4))
         for k in range(n + 1):
             x, y = int(ax + (bx - ax) * k / n), int(ay + (by - ay) * k / n)
             x0, x1 = max(0, x - rayon), min(LARGEUR, x + rayon + 1)
             for ligne in range(max(0, y - rayon), min(HAUTEUR, y + rayon + 1)):
-                if x0 < x1 and _occupe(gris, ligne, x0, x1):
-                    return True
-    return False
+                yield ligne * LARGEUR + x0, ligne * LARGEUR + x1
+
+
+def assombri(avant, apres, trait, rayon=4):
+    """Vrai si un trait est apparu là, même clair (surligneur, couleurs)."""
+    return any(sum(q < p - 8 for p, q in zip(avant[i:j], apres[i:j])) >= 2 for i, j in _voisinage(trait, rayon))
+
+
+def _encre(gris, trait, rayon=4):
+    """Vrai s'il y a de l'encre sur le trait ou tout près."""
+    return any(min(gris[i:j]) < NOIR for i, j in _voisinage(trait, rayon))
 
 
 def _occupe(gris, y, x0, x1):

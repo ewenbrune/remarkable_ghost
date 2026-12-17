@@ -10,14 +10,15 @@ from .tablette import ErreurTablette, commande_ssh
 PERIPHERIQUE = "/dev/input/event1"          # reMarkable 2
 CAPTEUR_X, CAPTEUR_Y = 20966, 15725         # étendue du capteur, tourné de 90 degrés
 EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
+STYLO, GOMME = 320, 321                     # les deux bouts du Marker Plus
 PRESSION = 2000                             # constante : c'est ce qui distingue nos traits
 
 
-def image_stylet(x: float, y: float, proche: int, contact: int, pression: int) -> bytes:
+def image_stylet(x: float, y: float, proche: int, contact: int, pression: int, bout: int = STYLO) -> bytes:
     """Un état du stylet, au format « struct input_event » 32 bits."""
     if not (0 <= x <= LARGEUR and 0 <= y <= HAUTEUR):
         raise ValueError(f"point hors de l'écran : {x:.0f}, {y:.0f}")
-    evenements = [(EV_KEY, 320, proche), (EV_KEY, 330, contact),
+    evenements = [(EV_KEY, bout, proche), (EV_KEY, 330, contact),
                   (EV_ABS, 0, round((HAUTEUR - y) / HAUTEUR * CAPTEUR_X)),
                   (EV_ABS, 1, round(x / LARGEUR * CAPTEUR_Y)),
                   (EV_ABS, 24, pression if contact else 0),
@@ -25,21 +26,32 @@ def image_stylet(x: float, y: float, proche: int, contact: int, pression: int) -
     return b"".join(struct.pack("<IIHHi", 0, 0, *e) for e in evenements)
 
 
-def survol(x: float, y: float, images: int = 40) -> list[bytes]:
+def survol(x: float, y: float, images: int = 40, bout: int = STYLO) -> list[bytes]:
     """Approche sans contact. La position varie : Linux ignore les états répétés à l'identique."""
-    return [image_stylet(min(x + k % 2 * 3, LARGEUR), y, 1, 0, 0) for k in range(images)]
+    return [image_stylet(min(x + k % 2 * 3, LARGEUR), y, 1, 0, 0, bout) for k in range(images)]
 
 
-def images_trait(trait, pas: float = 4, pression: int = PRESSION) -> list[bytes]:
+def images_appui(x: float, y: float) -> list[bytes]:
+    """Appui bref sur un bouton."""
+    return (survol(x, y, 20) + [image_stylet(x + k % 2, y, 1, 1, PRESSION) for k in range(15)]
+            + [image_stylet(x, y, 1, 0, 0), image_stylet(x, y, 0, 0, 0)])
+
+
+def images_gomme(trait, pas: float = 5) -> list[bytes]:
+    """Efface le long du trait, sans changer l'outil choisi. L'approche doit durer pour que le bout soit reconnu."""
+    return survol(*trait[0], 125, GOMME) + images_trait(trait, pas, bout=GOMME)
+
+
+def images_trait(trait, pas: float = 4, pression: int = PRESSION, bout: int = STYLO) -> list[bytes]:
     """Approche, contact, déplacement par pas réguliers, puis lever du stylet."""
     (px, py), *suite = trait
-    images = [image_stylet(px, py, 1, 0, pression)] * 3 + [image_stylet(px, py, 1, 1, pression)]
+    images = [image_stylet(px, py, 1, 0, pression, bout)] * 3 + [image_stylet(px, py, 1, 1, pression, bout)]
     for x, y in suite:
         n = max(1, math.ceil(math.hypot(x - px, y - py) / pas))
-        images += [image_stylet(px + (x - px) * k / n, py + (y - py) * k / n, 1, 1, pression)
+        images += [image_stylet(px + (x - px) * k / n, py + (y - py) * k / n, 1, 1, pression, bout)
                    for k in range(1, n + 1)]
         px, py = x, y
-    return images + [image_stylet(px, py, 1, 0, pression), image_stylet(px, py, 0, 0, pression)]
+    return images + [image_stylet(px, py, 1, 0, pression, bout), image_stylet(px, py, 0, 0, pression, bout)]
 
 
 def envoyer(images: list[bytes], delai: float = 0.004) -> None:

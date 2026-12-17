@@ -4,7 +4,7 @@ import json
 import sys
 import threading
 
-from . import __version__
+from . import __version__, barre
 from .dialogue import Dialogue
 from .tablette import ErreurTablette
 
@@ -17,7 +17,8 @@ Les images montrent l'écran réel, texte imprimé compris : sers-t'en pour parl
 Réponses très courtes, une à trois lignes d'environ 40 caractères, surtout dans un livre où la place manque.
 Les explications longues vont dans la conversation. N'écris que si l'utilisateur a demandé à discuter
 sur la tablette.
-Pour corriger un exercice ou expliquer par un schéma, dessiner place des formes où tu veux."""
+Pour corriger un exercice ou expliquer par un schéma, dessiner place des formes où tu veux.
+Si tu te trompes, annuler retire ta dernière action. Ne gomme l'écriture de l'utilisateur que s'il le demande."""
 
 CARNET = {"type": "string", "description": "Nom exact du document attendu : refuse d'écrire si un autre est ouvert. Facultatif."}
 OUTILS = [
@@ -58,6 +59,30 @@ OUTILS = [
                  "hauteur": {"type": "number", "minimum": 8, "maximum": 100, "default": 20,
                              "description": "Pour « texte » : hauteur des majuscules."}}}},
          "carnet": CARNET}}},
+    {"name": "gommer", "annotations": {"readOnlyHint": False, "destructiveHint": True},
+     "description": "Efface l'encre dans des rectangles de la page affichée, sans changer l'outil de l'utilisateur. "
+                    "Positions en pixels de la dernière image reçue, comme dessiner. Déborde de quelques pixels : ne pas viser trop "
+                    "près d'un texte à garder. N'efface pas le texte imprimé. Renvoie l'image du résultat.",
+     "inputSchema": {"type": "object", "required": ["zones"], "properties": {
+         "zones": {"type": "array", "minItems": 1, "maxItems": 20,
+                   "items": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+                   "description": "Rectangles [x0, y0, x1, y1]."},
+         "carnet": CARNET}}},
+    {"name": "annuler", "annotations": {"readOnlyHint": False, "destructiveHint": False},
+     "description": "Annule ta dernière action (réponse, dessin ou effacement) ; rappeler pour la précédente. Refuse si "
+                    "l'utilisateur a écrit depuis. Renvoie l'image du résultat.",
+     "inputSchema": {"type": "object", "properties": {"carnet": CARNET}}},
+    {"name": "choisir_outil", "annotations": {"readOnlyHint": False, "destructiveHint": False},
+     "description": "Choisit le stylo de tes prochains traits. L'outil de l'utilisateur est remis automatiquement avant "
+                    "d'attendre son message. Inutile pour gommer. Prend quelques secondes. Couleurs grises à l'écran de "
+                    "la reMarkable 2, visibles à l'export.",
+     "inputSchema": {"type": "object", "required": ["outil"], "properties": {
+         "outil": {"type": "string", "enum": barre.TYPES + ["gomme"]},
+         "epaisseur": {"type": "string", "enum": barre.EPAISSEURS, "description": "Sauf surligneur et gomme."},
+         "couleur": {"type": "string", "enum": sorted((set(barre.COULEURS) | set(barre.COULEURS_OMBRAGE)
+                                                      | set(barre.COULEURS_SURLIGNEUR)) - {"blanc"}),
+                     "description": "Le choix dépend de l'outil ; surligneur : jaune, bleu, rose, orange, vert, gris."},
+         "carnet": CARNET}}},
 ]
 
 
@@ -81,6 +106,15 @@ class Serveur:
         if nom == "dessiner":
             titre, image = d.dessiner(args["formes"], args.get("carnet"))
             return f"Dessin tracé dans « {titre} ». Vérifie sur l'image qu'il est bien placé.", image
+        if nom == "gommer":
+            titre, image = d.gommer(args["zones"], args.get("carnet"))
+            return f"Effacé dans « {titre} ». Vérifie le résultat sur l'image.", image
+        if nom == "annuler":
+            action, complet, image = d.annuler(args.get("carnet"))
+            return f"Annulé : {action}." + ("" if complet else " Il en reste peut-être une partie, regarde l'image."), image
+        if nom == "choisir_outil":
+            d.choisir_outil(args["outil"], args.get("epaisseur"), args.get("couleur"), args.get("carnet"))
+            return f"Outil choisi : {args['outil']}.", None
         debut, attente = "", args.get("delai", 120)
         if nom == "repondre":
             nom, dessous = d.repondre(args["message"], args.get("carnet"))
@@ -142,6 +176,8 @@ def main() -> None:
                 continue
             if isinstance(m, dict):
                 serveur.traiter(m)
+    with serveur.verrou_tablette:           # fin de la session : rendre son outil à l'utilisateur
+        serveur.dialogue._rendre_outil()
 
 
 if __name__ == "__main__":

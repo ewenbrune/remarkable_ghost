@@ -6,6 +6,8 @@ from .alphabet import lisser, texte
 
 ECHELLE = 2                         # image -> écran
 BOUTON = 90                         # coin en haut à gauche : le bouton du menu, à ne pas toucher
+LIBRE = 120                         # à gauche, la barre d'outils peut être ouverte
+RAYON_GOMME = 24                    # mesuré : environ 29 pixels, marge comprise
 PAS_MAX = 5                         # pixels entre deux positions du stylet, comme dans dialogue.PAS
 POSITIONS_MAX = 10000               # soit environ 20 secondes de tracé
 MINIMUM = {"ligne": 2, "fleche": 2, "rectangle": 2, "ellipse": 2, "courbe": 3, "texte": 1}
@@ -57,6 +59,22 @@ def tracer_forme(f):
         gauche, droite = ((bx - pointe * math.cos(angle + e), by - pointe * math.sin(angle + e)) for e in (-0.5, 0.5))
         traits.append(_droites([gauche, (bx, by), droite]))
     return traits
+
+
+def balayer(zone):
+    """Trait en zigzag qui gomme un rectangle [x0, y0, x1, y1] sans trop déborder."""
+    x0, y0, x1, y1 = (float(v) * ECHELLE for v in zone)
+    (x0, x1), (y0, y1) = sorted((x0, x1)), sorted((y0, y1))
+    if not (LIBRE <= x0 and x1 <= LARGEUR and 0 <= y0 and y1 <= HAUTEUR):
+        raise ValueError(f"zone hors de la page : {zone} (x de {LIBRE // ECHELLE} à {LARGEUR // ECHELLE})")
+    dx, dy = min(RAYON_GOMME, (x1 - x0) / 2), min(RAYON_GOMME, (y1 - y0) / 2)
+    x0, x1, y0, y1 = x0 + dx, x1 - dx, y0 + dy, y1 - dy
+    n = math.ceil((y1 - y0) / RAYON_GOMME)
+    trait = []
+    for k in range(n + 1):
+        y = y0 + (y1 - y0) * k / max(1, n)
+        trait += [(x0, y), (x1, y)] if k % 2 == 0 else [(x1, y), (x0, y)]
+    return trait
 
 
 def tracer_formes(formes):

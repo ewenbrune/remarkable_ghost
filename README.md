@@ -39,7 +39,13 @@ python3 -m remarkable_ghost tracer exemples/essai.json --carnet "Mon carnet"
 
 ### Discuter avec Claude (MCP)
 
-Le serveur fournit quatre outils : `lire_page`, `attendre_message`, `repondre` et `dessiner` (lignes, flèches, rectangles, ellipses, courbes, texte à une position donnée). Exemple de `.mcp.json` sous Linux :
+Le serveur fournit sept outils :
+
+- `lire_page`, `attendre_message` et `repondre` pour discuter ;
+- `dessiner` : lignes, flèches, rectangles, ellipses, courbes, texte à une position donnée ;
+- `gommer` : efface des rectangles avec le bout gomme du stylet, sans changer d'outil ;
+- `annuler` : retire la dernière action de Claude, jamais les vôtres ;
+- `choisir_outil` : type de stylo, épaisseur et couleur ; votre outil est remis ensuite. Exemple de `.mcp.json` sous Linux :
 
 ```json
 {
@@ -63,7 +69,9 @@ La capture lit la mémoire de l'interface de la tablette, sans la modifier.
 
 Contrairement à `repondre`, `dessiner` peut passer sur ce qui est écrit, pour entourer ou souligner. Il refuse de tracer si la page a bougé depuis la dernière image.
 
-Gardez un **stylo** sélectionné sur la tablette : avec la gomme, les traits simulés effaceraient. L'outil essaie donc d'abord un trait dans une zone vide et s'arrête s'il n'apparaît pas.
+Si la gomme est sélectionnée, les traits simulés effaceraient. L'outil essaie donc d'abord un trait dans une zone vide ; s'il n'apparaît pas, il sélectionne le stylo dans la barre d'outils et recommence.
+
+La barre d'outils doit être à gauche. Ses boutons sont reconnus sur la capture d'écran, d'après la version 3.29 ; si elle a changé, rien n'est touché.
 
 Essayée avec la version 3.29, la capture peut cesser de marcher après une mise à jour.
 

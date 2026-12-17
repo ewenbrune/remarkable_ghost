@@ -20,6 +20,7 @@ class Suivi:
 
     def __init__(self):
         self.nouveau = False        # des traits n'ont pas encore été lus
+        self.traits = 0             # nombre de gestes de l'utilisateur au stylet
         self.bas = None             # bas du texte à l'écran ; None si la page a pu bouger
         self.proche = self.gomme = self.contact = False
         self.dernier = 0.0
@@ -46,6 +47,7 @@ class Suivi:
             self._trait, self._pressions = [], set()
             if pressions != {PRESSION}:
                 self.dernier = heure
+                self.traits += 1
                 if not self.gomme:
                     self.nouveau = True
                     self.bas = max([self.bas or 0] + trait)

@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from remarkable_ghost import HAUTEUR, LARGEUR, cli, dessin, dialogue, ecoute, ecran, mcp, stylet, tablette
+from remarkable_ghost import HAUTEUR, LARGEUR, barre, cli, dessin, dialogue, ecoute, ecran, mcp, stylet, tablette
 from remarkable_ghost.alphabet import GLYPHES, annotations, texte
 from remarkable_ghost.page import ENTETE, TAILLE_ENTETE, ecrire_png, lire_traits
 from remarkable_ghost.stylet import images_trait
@@ -167,7 +167,7 @@ class Ecran(unittest.TestCase):
         with patch.object(ecran, "_adresse", None), \
                 patch.object(ecran, "executer", return_value=b"10000-20000 rw-s 0 /dev/fb0\n20000-2000000 rw-p 0\n"), \
                 patch.object(ecran, "_memoire", lambda a, n: memoire[a - 0x20000:a - 0x20000 + n]):
-            self.assertEqual(ecran.capturer(), b"\x02" * (LARGEUR * HAUTEUR))
+            self.assertEqual(ecran.capturer(), b"\x01" * (LARGEUR * HAUTEUR))
 
     def test_reduire_garde_les_traits_fins(self):
         g = bytearray(b"\xff") * (LARGEUR * HAUTEUR)
@@ -217,7 +217,7 @@ class Conversation(unittest.TestCase):
             signe = [struct.unpack_from("<HHi", i, 3 * 16 + 8)[2] / 15725 * LARGEUR for i in envoyes]
             self.assertLess(max(signe), dialogue.GAUCHE - dialogue.MARGE)      # ne gêne pas la réponse
             self.assertIsNone(d.attendre(0, 0))
-            with patch.object(d, "_verifier_encre"):
+            with patch.object(d, "_encre_posee", return_value=page_avec()):
                 self.assertEqual(d.repondre("Oui"), ("T", True))
             self.assertGreater(e.suivi.bas, 600)
             self.assertTrue(envoyes)
@@ -268,16 +268,186 @@ class Dessin(unittest.TestCase):
                     d.dessiner(formes)
             tracer.assert_not_called()
             d.vu = page_avec((600, 700))
-            with self.assertRaisesRegex(tablette.ErreurTablette, "stylo"):        # gomme : un seul trait d'essai
+            with patch.object(d.barre, "revenir_au_stylo", return_value=False), \
+                    self.assertRaisesRegex(tablette.ErreurTablette, "stylo"):     # un seul trait d'essai
                 d.dessiner(formes + [{"forme": "ligne", "points": [[100, 320], [200, 320]]}])
             essai, = tracer.call_args[0][0]
             self.assertEqual((essai[0], essai[-1]), ((200, 200), (400, 200)))
             with self.assertRaisesRegex(tablette.ErreurTablette, "zone vide"):
                 d.dessiner([{"forme": "ligne", "points": [[100, 320], [200, 320]]}])
             tracer.reset_mock()
-            d._verifier_encre = lambda trait: None
+            d._encre_posee = lambda avant, trait: avant
             self.assertTrue(d.dessiner(formes)[1].startswith(b"\x89PNG"))
             tracer.assert_called_once()
+
+
+class TabletteSimulee:
+    """Page, barre d'outils et annulation, pilotées par les évènements du stylet."""
+
+    def __init__(self, bouton="stylo"):
+        self.bouton, self.genre, self.ouverte, self.menu = bouton, 1, False, False
+        self.reglages = {i: [1, 0] for i in range(9)}
+        self.page, self.historique, self.encre = bytearray(b"\xff") * (LARGEUR * HAUTEUR), [], 0
+
+    def carre(self, g, x, y, r, valeur=0):
+        for ligne in range(max(0, int(y) - r), min(HAUTEUR, int(y) + r + 1)):
+            a, b = max(0, int(x) - r), min(LARGEUR, int(x) + r + 1)
+            g[ligne * LARGEUR + a:ligne * LARGEUR + b] = bytes([valeur]) * (b - a)
+
+    def cases(self):
+        noms, cases = barre.couleurs(barre.TYPES[self.genre])
+        return cases[:len(noms)]
+
+    def capturer(self):
+        g = bytearray(self.page)
+        for k in range(90):
+            self.carre(g, 56 + 19 * math.cos(k / 14), 56 + 19 * math.sin(k / 14), 1)
+        if self.ouverte:
+            for y in range(112, HAUTEUR):
+                g[y * LARGEUR:y * LARGEUR + 112] = b"\xff" * 112
+            self.carre(g, *barre.BOUTONS[self.bouton], 55)
+        if self.menu:
+            for y in range(112, 1180):
+                g[y * LARGEUR + 112:y * LARGEUR + 512] = b"\xff" * 400
+            self.carre(g, *barre.CASES_TYPES[self.genre], 55)
+            if self.genre != 2:
+                self.carre(g, *barre.CASES_EPAISSEURS[self.reglages[self.genre][0]], 55)
+            self.carre(g, *self.cases()[self.reglages[self.genre][1]], 55)
+        return bytes(g)
+
+    def envoyer(self, images, delai=0):
+        etat, trait = {}, []
+        for image in images:
+            for k in range(7):
+                genre, code, valeur = struct.unpack_from("<HHi", image, k * 16 + 8)
+                etat[genre, code] = valeur
+                if genre == 1 and code in (320, 321) and valeur:
+                    bout = code
+            if etat[1, 330]:
+                trait.append((etat[3, 1] / 15725 * LARGEUR, (1 - etat[3, 0] / 20966) * HAUTEUR))
+            elif trait:
+                self.geste(trait, bout)
+                trait = []
+
+    def geste(self, trait, bout):
+        (x, y), appui = trait[0], max(math.dist(trait[0], p) for p in trait) < 5
+        pres = lambda case: max(abs(x - case[0]), abs(y - case[1])) < 50
+        if appui and pres(barre.CERCLE):
+            self.ouverte = not self.ouverte
+        elif appui and self.ouverte and x < 112:
+            if pres(barre.ANNULER) and self.historique:
+                self.page = self.historique.pop()
+            for nom, case in barre.BOUTONS.items():
+                if pres(case):
+                    self.menu = nom == self.bouton == "stylo" and not self.menu
+                    self.bouton = nom
+        elif appui and self.menu:
+            for i, case in enumerate(barre.CASES_TYPES):
+                if pres(case):
+                    self.genre = i
+                    return
+            for rang, cases in enumerate(([] if self.genre == 2 else barre.CASES_EPAISSEURS, self.cases())):
+                for i, case in enumerate(cases):
+                    if pres(case):
+                        self.reglages[self.genre][rang] = i
+        else:
+            gomme = bout == stylet.GOMME or self.bouton == "gomme"
+            avant = bytearray(self.page)
+            for p in trait:
+                self.carre(self.page, *p, 20 if gomme else 3, 255 if gomme else self.encre)
+            if avant != self.page:
+                self.historique.append(avant)
+
+
+class Outils(unittest.TestCase):
+    def preparer(self, bouton="stylo"):
+        t, d = TabletteSimulee(bouton), dialogue.Dialogue(ecoute.Ecoute())
+        for cible, nom, valeur in [(ecran, "capturer", t.capturer), (barre, "envoyer", t.envoyer), (dialogue, "envoyer", t.envoyer),
+                                   (dialogue.time, "sleep", lambda s: None), (d.ecoute, "demarrer", lambda: None),
+                                   (tablette, "trouver", lambda c=None: {"id": "d", "visibleName": "T"}),
+                                   (tablette, "exiger_affiche", lambda doc: None)]:
+            p = patch.object(cible, nom, valeur)
+            p.start()
+            self.addCleanup(p.stop)
+        return t, d
+
+    def test_change_d_outil_puis_remet_celui_de_l_utilisateur(self):
+        t, d = self.preparer("gomme")
+        d.choisir_outil("marqueur", "epais", "rouge")
+        self.assertEqual((t.bouton, t.genre, t.reglages[6], t.ouverte, t.menu), ("stylo", 6, [2, 4], False, False))
+        d.choisir_outil("surligneur", couleur="vert")
+        self.assertEqual((t.genre, t.reglages[2][1]), (2, 4))
+        d._rendre_outil()
+        self.assertEqual((t.bouton, t.genre, t.ouverte, t.menu), ("gomme", 1, False, False))
+        self.assertEqual(t.reglages, {i: [1, 0] for i in range(9)})
+        self.assertIsNone(d.barre.origine)
+
+    def test_ne_remet_rien_si_l_utilisateur_a_choisi_entre_temps(self):
+        t, d = self.preparer()
+        d.choisir_outil("marqueur")
+        t.bouton = "texte"
+        d._rendre_outil()
+        self.assertEqual((t.bouton, t.genre, t.ouverte), ("texte", 6, False))
+
+    def test_refuse_un_choix_impossible(self):
+        for choix in (("plume",), ("surligneur", "fin"), ("bille", None, "rose"), ("bille", None, "blanc"), ("gomme", "fin")):
+            with self.assertRaises(ValueError):
+                barre.verifier(*choix)
+
+    def test_ne_touche_a_rien_sans_la_barre(self):
+        with patch.object(ecran, "capturer", return_value=page_avec((600, 700))), \
+                patch.object(barre, "envoyer") as envoyer, self.assertRaises(tablette.ErreurTablette):
+            barre.Barre().choisir("bille")
+        envoyer.assert_not_called()
+
+    def test_repasse_au_stylo_et_ecrit(self):
+        t, d = self.preparer("gomme")
+        d.repondre("Oui")
+        self.assertEqual((t.bouton, t.ouverte), ("stylo", False))
+        self.assertIn(0, t.page)
+
+    def test_gomme_seulement_la_zone_et_annule(self):
+        t, d = self.preparer()
+        d.lire()
+        d.dessiner([{"forme": "ligne", "points": [[100, 300], [600, 300]]}, {"forme": "ligne", "points": [[100, 500], [600, 500]]}])
+        dessin = bytes(t.page)
+        d.gommer([[200, 280, 400, 320], [300, 700, 400, 800]])
+        self.assertEqual([t.page[600 * LARGEUR + x] for x in (300, 600, 1000)], [0, 255, 0])
+        self.assertEqual(t.page[1000 * LARGEUR + 600], 0)
+        self.assertEqual(d.annuler()[:2], ("effacement", True))
+        self.assertEqual(t.page, dessin)
+        self.assertEqual(d.annuler()[:2], ("dessin", True))
+        self.assertNotIn(0, t.page)
+        with self.assertRaisesRegex(tablette.ErreurTablette, "aucune action"):
+            d.annuler()
+
+    def test_annule_la_reponse_mais_jamais_l_utilisateur(self):
+        t, d = self.preparer()
+        t.envoyer(images_trait([(300, 300), (500, 300)]))
+        utilisateur = bytes(t.page)
+        d.repondre("Une réponse de\nplusieurs traits")
+        self.assertEqual(d.annuler()[:2], ("réponse", True))
+        self.assertEqual(t.page, utilisateur)
+        d.repondre("Oui")
+        ecrire(d.ecoute.suivi, [(300, 900), (500, 900)])
+        with self.assertRaisesRegex(tablette.ErreurTablette, "a écrit depuis"):
+            d.annuler()
+        self.assertFalse(t.ouverte)
+
+    def test_encre_claire(self):
+        t, d = self.preparer()
+        t.encre = 230
+        d.lire()
+        d.dessiner([{"forme": "ligne", "points": [[100, 300], [600, 300]]}])
+        d.gommer([[200, 280, 400, 320]])
+        self.assertEqual([d.annuler()[:2], d.annuler()[:2]], [("effacement", True), ("dessin", True)])
+        self.assertEqual(set(t.page), {255})
+
+    def test_gommer_dans_le_vide(self):
+        _, d = self.preparer()
+        d.lire()
+        with self.assertRaisesRegex(tablette.ErreurTablette, "rien n'a été effacé"):
+            d.gommer([[200, 280, 400, 320]])
 
 
 class Mcp(unittest.TestCase):
@@ -292,7 +462,7 @@ class Mcp(unittest.TestCase):
         r = self.demander("initialize", protocolVersion="2025-03-26")
         self.assertEqual(r["result"]["protocolVersion"], "2025-03-26")
         noms = [o["name"] for o in self.demander("tools/list")["result"]["tools"]]
-        self.assertEqual(noms, ["lire_page", "attendre_message", "repondre", "dessiner"])
+        self.assertEqual(noms, ["lire_page", "attendre_message", "repondre", "dessiner", "gommer", "annuler", "choisir_outil"])
         self.assertIn("error", self.demander("inconnue"))
 
     def test_resultat_et_erreur(self):

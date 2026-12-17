@@ -52,9 +52,15 @@ def capturer() -> bytes:
             _adresse = _chercher()
         donnees = _memoire(_adresse, OCTETS + 8)
         if _est_un_ecran(_taille_bloc(donnees)) and len(donnees) >= OCTETS + 8:
-            return donnees[9:OCTETS + 8:4]          # en-tête de 8 octets, puis le vert de chaque pixel
+            return _gris(donnees[8:OCTETS + 8])     # après l'en-tête de 8 octets
         _adresse = None                             # l'interface a redémarré ou déplacé son image
     raise ErreurTablette("capture de l'écran impossible")
+
+
+def _gris(pixels: bytes) -> bytes:
+    """Composante la plus sombre de chaque pixel : le jaune, par exemple, ne se voit que dans le bleu."""
+    bleu, vert, rouge = pixels[::4], pixels[1::4], pixels[2::4]
+    return vert if bleu == vert == rouge else bytes(map(min, bleu, vert, rouge))
 
 
 def reduire(gris: bytes) -> tuple[bytes, int, int]:
