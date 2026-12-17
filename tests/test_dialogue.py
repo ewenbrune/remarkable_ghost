@@ -345,7 +345,7 @@ class BulleParDessus(unittest.TestCase):
             d.lire()
             page = t.capturer()
             d.montrer_bulle("Bonjour !")
-            self.assertEqual((d.bulle, t.historique, t.ouverte), (t.surimpression, [], False))
+            self.assertEqual((d.bulle[:2], t.historique, t.ouverte), (t.surimpression, [], False))
             self.assertNotEqual(t.capturer(), page)
             d.dessiner([{"forme": "ligne", "points": [[300, 800], [400, 800]]}])     # la bulle est rangée avant
             self.assertIsNone(t.surimpression or d.bulle)
@@ -355,11 +355,28 @@ class BulleParDessus(unittest.TestCase):
         t, d = brancher(self)
         t.bulles_ratees = 2
         d.montrer_bulle("Bonjour !")
-        self.assertEqual(t.surimpression, d.bulle)
+        self.assertEqual(t.surimpression, d.bulle[:2])
         t.bulles_ratees = 9
         with self.assertRaisesRegex(ErreurTablette, "repondre"):
             d.montrer_bulle("Bonsoir !")
         self.assertIsNone(t.surimpression or d.bulle)
+
+    def test_se_place_sans_rien_cacher_et_remplace_la_precedente(self):
+        t, d = brancher(self)
+        t.page[100 * LARGEUR:900 * LARGEUR] = bytes(800 * LARGEUR)
+        d.montrer_bulle("Bonjour !")
+        x, y = t.surimpression[1][:2]
+        self.assertTrue(900 <= y < 925, y)
+        d.montrer_bulle("Encore !")
+        self.assertEqual(t.surimpression[1][:2], (x, y))                # la précédente ne compte pas comme de l'encre
+        d.montrer_bulle("Ici !", centre=[690, 930])
+        self.assertEqual(t.surimpression[1][2:], (1384, 1860))     # ramenée dans l'écran
+
+    def test_sort_de_l_apercu_meme_apres_une_erreur(self):
+        t, d = brancher(self)
+        with patch.object(bulle, "_recopie", side_effect=ErreurTablette("panne")), self.assertRaises(ErreurTablette):
+            d.montrer_bulle("Bonjour !")
+        self.assertFalse(t.apercu or t.ouverte or d.bulle)
 
     def test_n_efface_rien_si_l_utilisateur_a_tourne_la_page(self):
         t, d = brancher(self)

@@ -36,6 +36,7 @@ class TabletteSimulee:
         self.lasso, self.menu_gomme = True, False
         self.calques, self.actif = [bytearray(b"\xff") * (LARGEUR * HAUTEUR)], 0      # de haut en bas
         self.zoom, self.descente, self.sorties = False, 0, {}
+        self.apercu = False
         self.surimpression, self.bulles_ratees = None, 0         # bulle affichée par-dessus la page
         self.masques, self.menu_calques, self.historique, self.encre = set(), False, [], 0
 
@@ -61,6 +62,8 @@ class TabletteSimulee:
         return cases[:len(noms)]
 
     def capturer(self):
+        if self.apercu:
+            return page_avec((108, 112), (264, 690))
         g, vide = bytearray(page_avec()), b"\xff" * LARGEUR
         for c in (c for k, c in enumerate(self.calques) if k not in self.masques):
             for i in range(0, len(g), LARGEUR):
@@ -76,6 +79,7 @@ class TabletteSimulee:
             self.carre(g, *self.place(barre.BOUTONS[self.bouton], self.bouton), 55)
             self.carre(g, *self.place(barre.CALQUES), 12)
             self.carre(g, *self.place(barre.ANNULER), 7)
+            self.carre(g, *bulle.APERCU, 12)
             if self.menu_calques:
                 self.carre(g, *self.place(barre.CALQUES), 55)
                 self.carre(g, *self.place(barre.CALQUES), 12, 255)
@@ -99,13 +103,13 @@ class TabletteSimulee:
         return bytes(g)
 
     @contextmanager
-    def recopie(self, programme, dessin, zone):
+    def recopie(self, programme, dessin, zone, duree):
         """Comme bulle._recopie ; les premières bulles peuvent rater un bout."""
         yield
         if self.bulles_ratees:
             self.bulles_ratees -= 1
             dessin = dessin._replace(gris=dessin.gris[:len(dessin.gris) // 2] + b"\xff" * (len(dessin.gris) // 2))
-        assert not self.menu_calques
+        assert not self.apercu
         self.surimpression = dessin, zone
 
     def noirs_affiches(self, zone, adresse=None):
@@ -183,13 +187,18 @@ class TabletteSimulee:
     def geste(self, trait):
         (x, y), appui = trait[0], max(math.dist(trait[0], p) for p in trait) < 5
         pres = lambda case: max(abs(x - case[0]), abs(y - case[1])) < 50
-        if appui and pres(barre.CERCLE):
+        if self.apercu:
+            assert appui and pres(bulle.RETOUR), "ouvrirait une autre page"
+            self.apercu = False
+        elif appui and self.ouverte and pres(bulle.APERCU):
+            self.apercu, self.surimpression = True, None
+        elif appui and pres(barre.CERCLE):
             self.ouverte = not self.ouverte
         elif appui and self.ouverte and x < 112:
             if pres(self.place(barre.ANNULER)) and self.historique:
                 self.calques, self.actif = self.historique.pop()
             if pres(self.place(barre.CALQUES)):
-                self.menu_calques, self.surimpression = not self.menu_calques, None
+                self.menu_calques = not self.menu_calques
             for nom, case in barre.BOUTONS.items():
                 if pres(self.place(case, nom)) and not (nom == "texte" and self.decalage):
                     self.menu = nom == self.bouton == "stylo" and not self.menu

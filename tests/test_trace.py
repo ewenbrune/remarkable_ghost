@@ -112,4 +112,12 @@ class Bulle(unittest.TestCase):
                 ligne = b.gris[y * b.largeur:(y + 1) * b.largeur]
                 self.assertEqual(set(ligne[bulle.BORD:12] + ligne[-12:-bulle.BORD]), {255})
         with self.assertRaisesRegex(ValueError, "trop long"):
-            bulle.composer("une phrase assez longue pour prendre " * 8)
+            bulle.composer("une phrase assez longue pour prendre " * 20)
+
+    def test_prefere_une_marge_vide_au_texte(self):
+        page = page_avec(*((y, y + 20) for y in range(120, 1700, 40)))
+        b, (x, y) = bulle.choisir("une phrase assez longue pour prendre " * 3, page, bas=400)
+        self.assertEqual(b.largeur, bulle.LARGEURS[1])
+        self.assertTrue(1690 <= y and y + b.hauteur <= bulle.BAS, (y, b.hauteur))
+        with self.assertRaisesRegex(ValueError, "trop long"):
+            bulle.choisir("une phrase assez longue pour prendre " * 40, page)

@@ -1,8 +1,8 @@
 """Afficher une bulle par-dessus la page, sans rien écrire dans le document.
 
-L'écran à encre ne redessine que les zones que l'interface lui signale. On ferme donc un menu, ce qui
-redessine sa zone, pendant qu'un petit programme recopie la bulle en boucle dans l'image : l'écran la prend
-pour la page. Elle reste jusqu'à ce que l'interface redessine cet endroit.
+L'écran à encre ne redessine que les zones que l'interface lui signale. On ouvre donc l'aperçu des pages,
+puis on revient, ce qui redessine toute la page, pendant qu'un petit programme recopie la bulle en boucle dans
+l'image : l'écran la prend pour la page. Elle reste jusqu'à ce que l'interface redessine cet endroit.
 
 L'image réellement affichée est aussi en mémoire : on la lit pour contrôler, et recommencer s'il manque un bout.
 """
@@ -17,36 +17,29 @@ from pathlib import Path
 from ..geometrie import HAUTEUR, LARGEUR
 from ..image.encre import NOIR
 from . import ecran, stylet
-from .barre import CALQUES, BarreOuverte, decalage
-from .calques import BORDS, HAUT, lire_menu, menu_ouvert
+from .barre import BarreOuverte, actif
 from .connexion import CACHE, ErreurTablette, commande_ssh, executer
 
 SOURCE = Path(__file__).parent.parent / "tablette" / "bulle.go"
-GAUCHE_BULLE, SOUS_LE_HAUT = 130, 18        # dans le menu des calques, qui a toujours au moins trois lignes
+APERCU, RETOUR = (56, 1480), (100, 56)      # quatre carrés dans la barre ; « Back » dans l'aperçu
+TITRE = 110                                 # ligne sous le titre de l'aperçu
 # Image affichée : 2 octets par pixel, le premier allant de 0 (noir) à 30 (blanc), tournée d'un quart de tour.
 PAS, OCTETS_AFFICHES, MILIEU = 1880, 1404 * 1880 * 2, 15
-DUREE = 1300                                # ms de recopie : la fermeture du menu en prend 500 environ
-ESSAIS, PARFAIT, PASSABLE = 5, 0.001, 0.01  # parts de pixels faux
+DUREES = 1500, 3000, 3000                   # ms de recopie à chaque essai : une page de PDF est lente à dessiner
+PARFAIT, PASSABLE = 0.001, 0.01             # parts de pixels faux
 _affichee = None                            # adresse de l'image affichée
 
 
-def montrer(bulle):
-    """Affiche la bulle ; renvoie sa zone (x0, y0, x1, y1) en pixels d'écran."""
+def montrer(bulle, coin) -> tuple:
+    """Affiche la bulle, son coin en haut à gauche à `coin` ; renvoie sa zone (x0, y0, x1, y1) en pixels d'écran."""
     programme = _installer()
+    zone = *coin, coin[0] + bulle.largeur, coin[1] + bulle.hauteur
     with BarreOuverte() as barre:
-        bouton, haut = (CALQUES[0], CALQUES[1] + decalage(barre.gris)), HAUT + decalage(barre.gris)
-        zone = GAUCHE_BULLE, haut + SOUS_LE_HAUT, GAUCHE_BULLE + bulle.largeur, haut + SOUS_LE_HAUT + bulle.hauteur
         _trouver_affichage(programme, barre.gris)
-        for essai in range(1, ESSAIS + 1):
-            barre.toucher(bouton, lambda g: lire_menu(g) is not None)
-            with _recopie(programme, bulle, zone):
-                stylet.appuyer(*bouton)
-            time.sleep(0.3)
-            barre.gris = ecran.capturer()
-            if all(barre.gris[y * LARGEUR + BORDS[1]] < NOIR for y in range(haut, haut + 300, 7)):
-                raise ErreurTablette("le menu des calques est resté ouvert : demander à l'utilisateur de le fermer")
-            faux = part_fausse(bulle, zone)
-            if faux <= (PARFAIT if essai < ESSAIS else PASSABLE):
+        for essai, duree in enumerate(DUREES, 1):
+            with _page_redessinee(barre), _recopie(programme, bulle, zone, duree):
+                stylet.appuyer(*RETOUR)
+            if part_fausse(bulle, zone) <= (PARFAIT if essai < len(DUREES) else PASSABLE):
                 return zone
     effacer()
     raise ErreurTablette("la bulle ne s'affiche pas entièrement : elle a été effacée. Utiliser repondre")
@@ -54,8 +47,42 @@ def montrer(bulle):
 
 def effacer() -> None:
     """Fait redessiner la page à la place de la bulle."""
-    with menu_ouvert():
-        pass
+    with BarreOuverte() as barre, _page_redessinee(barre):
+        stylet.appuyer(*RETOUR)
+
+
+@contextmanager
+def _page_redessinee(barre):
+    """Ouvre l'aperçu des pages. Le bloc doit toucher RETOUR : la tablette redessine alors toute la page."""
+    x, y = APERCU
+    encre = sum(barre.gris[v * LARGEUR + u] < NOIR for v in range(y - 30, y + 31) for u in range(x - 30, x + 31))
+    if not 450 < encre < 750:               # 596 pixels : les quatre carrés
+        raise ErreurTablette("bouton de l'aperçu des pages introuvable dans la barre d'outils. Rien n'a été fait")
+    stylet.appuyer(*APERCU)
+    if not _attendre_apercu(True):
+        raise ErreurTablette("l'aperçu des pages ne s'ouvre pas : regarder l'écran avec lire_page")
+    try:
+        yield
+    finally:
+        if not _attendre_apercu(False):     # l'appui s'est perdu, ou le bloc a échoué avant
+            stylet.appuyer(*RETOUR)
+            if not _attendre_apercu(False):
+                raise ErreurTablette("l'aperçu des pages est resté ouvert : demander à l'utilisateur de toucher « Back »")
+        barre.gris = ecran.capturer()
+
+
+def _attendre_apercu(ouvert) -> bool:
+    for _ in range(12):
+        if apercu_ouvert(ecran.capturer()) == ouvert:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def apercu_ouvert(gris) -> bool:
+    """L'aperçu a un titre souligné sur toute la largeur, et pas de barre d'outils."""
+    ligne = gris[TITRE * LARGEUR:(TITRE + 1) * LARGEUR]
+    return sum(v < NOIR for v in ligne) > 0.95 * LARGEUR and actif(gris) is None
 
 
 def presente(gris, bulle, zone) -> bool:
@@ -100,13 +127,13 @@ def _installer() -> str:
 
 
 @contextmanager
-def _recopie(programme, bulle, zone):
-    """Recopie la bulle en boucle dans l'image de l'interface pendant le bloc, et jusqu'à DUREE."""
+def _recopie(programme, bulle, zone, duree):
+    """Recopie la bulle en boucle dans l'image de l'interface pendant `duree` millisecondes, bloc compris."""
     x0, y0, _, _ = zone
     debut = 8 + (y0 * LARGEUR + x0) * 4     # après l'en-tête de 8 octets
     p = subprocess.Popen(commande_ssh() + [
         f"gunzip | {programme} recopier $(pidof xochitl | cut -d' ' -f1) {ecran.adresse()} {ecran.OCTETS} "
-        f"{debut} {LARGEUR * 4} {bulle.largeur * 4} {DUREE}"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        f"{debut} {LARGEUR * 4} {bulle.largeur * 4} {duree}"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
         p.stdin.write(gzip.compress(b"".join(bytes((v, v, v, 255)) for v in bulle.gris), 1))
         p.stdin.close()
@@ -137,7 +164,7 @@ def _trouver_affichage(programme, gris) -> None:
 
 def _ressemble(adresse, gris) -> bool:
     """Vrai si cette image montre la même chose que la capture : le bouton noir de la barre ouverte, et la page."""
-    zone = 0, 112, 448, HAUTEUR
+    zone = 0, 112, 200, HAUTEUR
     noirs = _noirs_affiches(zone, adresse)
     vus = b"".join(gris[y * LARGEUR + zone[0]:y * LARGEUR + zone[2]] for y in range(zone[1], zone[3]))
     return any(noirs) and sum(a != (b < 128) for a, b in zip(noirs, vus)) < 0.02 * len(vus)

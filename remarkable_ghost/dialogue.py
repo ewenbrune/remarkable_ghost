@@ -17,7 +17,7 @@ from .image.encre import (PAGE, aplat_efface, assombri, boite, descente_entre, e
                           pixels_effaces, touche_encre)
 from .image.png import miniature
 from .trace import mise_en_page
-from .trace.bulle import composer
+from .trace.bulle import autour, choisir, composer
 from .trace.formes import balayage, contour, tracer_formes
 
 
@@ -29,7 +29,7 @@ class Dialogue:
         self.historique = Historique()
         self.vu = None                      # dernière capture montrée à Claude
         self.avant_zoom = None              # (capture, bas) avant notre zoom, sinon None
-        self.bulle = None                   # (bulle, zone) affichée par-dessus la page, sinon None
+        self.bulle = None                   # (bulle, zone, capture d'avant) affichée, sinon None
 
     # --- Lire
 
@@ -89,29 +89,46 @@ class Dialogue:
             self.ecoute.bas = place.bas
         return doc["visibleName"], position
 
-    def montrer_bulle(self, message, carnet=None):
-        """Affiche `message` par-dessus la page, sans rien écrire dans le document ; renvoie (nom, image)."""
-        dessin = composer(message)
+    def montrer_bulle(self, message, centre=None, carnet=None):
+        """Affiche `message` par-dessus la page, sans rien écrire dans le document ; renvoie (nom, image).
+
+        Centrée sur `centre`, en pixels de la dernière image, sinon là où elle cache le moins.
+        """
+        composer(message)                   # refuse un message impossible avant de toucher à la tablette
         doc = self._preparer(carnet, garder_bulle=True)
         self.rendre_vue()
         self.rendre_outil()                 # avant, car le menu du stylo effacerait la bulle
+        gris = ecran.capturer()
+        if self.bulle and bulle.presente(gris, *self.bulle[:2]):
+            gris = self._sans_bulle(gris, self.bulle[2])
         self.bulle = None                   # une nouvelle bulle remplace la précédente
-        self.bulle = dessin, bulle.montrer(dessin)
-        return doc["visibleName"], self._montrer(ecran.capturer())
+        if centre:
+            dessin = composer(message)
+            coin = autour([c * ECHELLE for c in centre], dessin)
+        else:
+            dessin, coin = choisir(message, gris, self.ecoute.bas)
+        self.bulle = dessin, bulle.montrer(dessin, coin), gris
+        apres = ecran.capturer()
+        if page_changee(gris, self._sans_bulle(apres, gris)):
+            self.ecoute.bas = None          # la page n'est pas revenue à la même hauteur
+        return doc["visibleName"], self._montrer(apres)
 
     def ranger_bulle(self):
         """Efface la bulle si elle est encore là : elle fausserait les captures, et cache peut-être du texte."""
         if self.bulle is None:
             return
-        dessin, (x0, y0, x1, y1) = self.bulle
-        if bulle.presente(ecran.capturer(), *self.bulle):
+        if bulle.presente(ecran.capturer(), *self.bulle[:2]):
             bulle.effacer()
             if self.vu is not None:         # la dernière image montrée à Claude reste juste, la bulle en moins
-                vu, gris = bytearray(self.vu), ecran.capturer()
-                for i in range(y0 * LARGEUR, y1 * LARGEUR, LARGEUR):
-                    vu[i + x0:i + x1] = gris[i + x0:i + x1]
-                self.vu = bytes(vu)
+                self.vu = self._sans_bulle(self.vu, ecran.capturer())
         self.bulle = None
+
+    def _sans_bulle(self, gris, dessous):
+        """Cette capture, avec ce que montre `dessous` à la place de la bulle."""
+        g, (x0, y0, x1, y1) = bytearray(gris), self.bulle[1]
+        for i in range(y0 * LARGEUR, y1 * LARGEUR, LARGEUR):
+            g[i + x0:i + x1] = dessous[i + x0:i + x1]
+        return bytes(g)
 
     def _descendre(self, avant, message):
         """Fait défiler une page pleine ; renvoie (capture, place trouvée). Sans place, remet la page où elle était."""
