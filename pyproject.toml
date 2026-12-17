@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "remarkable-ghost"
-version = "0.2.0"
+version = "0.3.0"
 description = "Lire et annoter un carnet reMarkable 2 depuis un PC, par SSH"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -14,4 +14,4 @@ remarkable-ghost = "remarkable_ghost.cli:main"
 remarkable-ghost-mcp = "remarkable_ghost.mcp:main"
 
 [tool.setuptools]
-packages = ["remarkable_ghost"]
+packages = ["remarkable_ghost", "remarkable_ghost.appareil", "remarkable_ghost.image", "remarkable_ghost.trace"]

@@ -7,8 +7,8 @@ Cette disposition peut changer avec une mise à jour de la tablette.
 import gzip
 import struct
 
-from . import HAUTEUR, LARGEUR
-from .tablette import ErreurTablette, executer
+from ..geometrie import HAUTEUR, LARGEUR
+from .connexion import ErreurTablette, executer
 
 PAGE = 4096
 OCTETS = LARGEUR * HAUTEUR * 4
@@ -61,12 +61,3 @@ def _gris(pixels: bytes) -> bytes:
     """Composante la plus sombre de chaque pixel : le jaune, par exemple, ne se voit que dans le bleu."""
     bleu, vert, rouge = pixels[::4], pixels[1::4], pixels[2::4]
     return vert if bleu == vert == rouge else bytes(map(min, bleu, vert, rouge))
-
-
-def reduire(gris: bytes) -> tuple[bytes, int, int]:
-    """Moitié de la taille, en gardant le pixel le plus sombre pour ne pas perdre les traits fins."""
-    lignes = []
-    for y in range(0, HAUTEUR, 2):
-        a, b = gris[y * LARGEUR:(y + 1) * LARGEUR], gris[(y + 1) * LARGEUR:(y + 2) * LARGEUR]
-        lignes.append(bytes(map(min, a[::2], a[1::2], b[::2], b[1::2])))
-    return b"".join(lignes), LARGEUR // 2, HAUTEUR // 2

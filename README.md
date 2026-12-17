@@ -39,13 +39,7 @@ python3 -m remarkable_ghost tracer exemples/essai.json --carnet "Mon carnet"
 
 ### Discuter avec Claude (MCP)
 
-Le serveur fournit sept outils :
-
-- `lire_page`, `attendre_message` et `repondre` pour discuter ;
-- `dessiner` : lignes, flèches, rectangles, ellipses, courbes, texte à une position donnée ;
-- `gommer` : efface au lasso un rectangle ou une zone de forme libre, puis remet votre outil ;
-- `annuler` : retire la dernière action de Claude, jamais les vôtres ;
-- `choisir_outil` : type de stylo, épaisseur et couleur ; votre outil est remis ensuite. Exemple de `.mcp.json` sous Linux :
+Exemple de `.mcp.json` sous Linux :
 
 ```json
 {
@@ -61,19 +55,25 @@ Le serveur fournit sept outils :
 
 Si Claude tourne sous Windows et l'outil dans WSL, la commande devient `wsl.exe`, avec les arguments `--cd /chemin/linux/remarkable_ghost -e python3 -m remarkable_ghost.mcp`.
 
-Demandez ensuite à Claude : « discutons sur la tablette ». Claude suit le carnet ouvert à l'écran. Laissez-le ouvert et levez le stylet après chaque message. Le stylet est écouté en direct : un message est lu environ 3 secondes après le dernier trait. Une flèche dans la marge montre alors que Claude l'a lu et prépare sa réponse.
+Demandez ensuite à Claude : « discutons sur la tablette ». Laissez le carnet ouvert et levez le stylet après chaque message. Un message est lu environ 3 secondes après le dernier trait ; une flèche dans la marge montre alors que Claude prépare sa réponse.
 
-Claude voit l'écran tel qu'il est, texte imprimé d'un livre compris. La réponse va dans une zone vide, si possible sous votre message, en plus petit s'il le faut ; si la place manque, rien n'est écrit.
+| Outil | Effet |
+|---|---|
+| `lire_page` | Montre l'écran à Claude, texte imprimé d'un livre compris |
+| `attendre_message` | Attend que vous ayez fini d'écrire |
+| `repondre` | Écrit dans une zone vide, si possible sous votre message, en plus petit s'il le faut |
+| `dessiner` | Lignes, flèches, rectangles, ellipses, courbes, texte à une position donnée |
+| `gommer` | Efface au lasso un rectangle ou une zone de forme libre |
+| `annuler` | Retire la dernière action de Claude, jamais les vôtres |
+| `choisir_outil` | Type de stylo, épaisseur et couleur |
 
-La capture lit la mémoire de l'interface de la tablette, sans la modifier.
+Ce que l'outil vérifie :
 
-Contrairement à `repondre`, `dessiner` peut passer sur ce qui est écrit, pour entourer ou souligner. Il refuse de tracer si la page a bougé depuis la dernière image.
+- **La place** : si elle manque, `repondre` n'écrit rien. `dessiner`, lui, peut passer sur ce qui est écrit, pour entourer ou souligner.
+- **La page** : si elle a bougé depuis la dernière image, il refuse de dessiner ou de gommer.
+- **Votre outil** : si la gomme est restée sélectionnée, il repasse au stylo. S'il change d'outil pour écrire ou gommer, il remet le vôtre ensuite.
 
-Si la gomme est sélectionnée, les traits simulés effaceraient. L'outil essaie donc d'abord un trait dans une zone vide ; s'il n'apparaît pas, il sélectionne le stylo dans la barre d'outils et recommence.
-
-La barre d'outils doit être à gauche. Ses boutons sont reconnus sur la capture d'écran, d'après la version 3.29 ; si elle a changé, rien n'est touché.
-
-Essayée avec la version 3.29, la capture peut cesser de marcher après une mise à jour.
+La barre d'outils de la tablette doit être à gauche. La capture d'écran et les boutons ont été relevés avec la version 3.29 : une mise à jour peut les casser. Si la barre n'est pas reconnue, rien n'est touché. La capture lit la mémoire de l'interface, sans la modifier.
 
 ### Annotations
 
@@ -86,7 +86,7 @@ Une liste JSON. Les positions sont en pixels d'écran : 1404 × 1872, origine en
 | `{"souligne": [600, 1010, 1320]}` | Trait horizontal de x = 600 à 1010, à y = 1320 |
 | `{"trait": [[100, 100], [200, 150]]}` | Ligne brisée libre |
 
-L'alphabet couvre les chiffres, les lettres latines, les accents français et quelques symboles mathématiques. Il se complète dans `remarkable_ghost/alphabet.py`.
+L'alphabet couvre les chiffres, les lettres latines, les accents français et quelques symboles mathématiques. Il se complète dans `remarkable_ghost/trace/alphabet.py`.
 
 ### Configuration
 
@@ -109,4 +109,4 @@ L'alphabet couvre les chiffres, les lettres latines, les accents français et qu
 python3 -m unittest
 ```
 
-Les tests n'utilisent pas la tablette.
+Les tests n'utilisent pas la tablette : une tablette simulée la remplace. L'architecture et les règles du code sont décrites dans [AGENTS.md](AGENTS.md).

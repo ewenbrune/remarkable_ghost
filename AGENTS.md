@@ -1,0 +1,67 @@
+# Consignes pour les agents
+
+Lire et annoter une reMarkable 2 par SSH, et discuter avec Claude à l'écran par un serveur MCP. Le mode d'emploi est dans `README.md`.
+
+## Commandes
+
+```sh
+python3 -m unittest                          # tous les tests, sans tablette, quelques secondes
+python3 -m unittest tests.test_dialogue      # un seul fichier
+python3 -m remarkable_ghost tracer exemples/essai.json --apercu sorties/essai.png
+python3 -m remarkable_ghost.mcp              # serveur MCP sur stdio
+```
+
+- Python 3.10 ou plus récent, **bibliothèque standard seulement**.
+- Tout tourne sous Linux. Depuis Windows, passer par WSL (`wsl.exe -e python3 …`), jamais par `ssh.exe` ni PowerShell.
+- Un serveur MCP déjà lancé garde l'ancien code : relancer le client après une modification.
+
+## Architecture
+
+Les imports vont seulement de haut en bas ; `tests/test_architecture.py` le vérifie.
+
+| Couche | Contenu |
+|---|---|
+| `mcp.py`, `cli.py` | Entrées : protocole MCP, ligne de commande |
+| `outils.py` | Outils MCP : description, schéma et appel de chacun, au même endroit |
+| `dialogue.py`, `historique.py` | Conversation : enchaîne vérification, action et contrôle ; annulation |
+| `appareil/` | Seule couche qui parle à la tablette : `connexion` (SSH), `documents`, `stylet`, `ecoute`, `ecran` (capture), `barre` (boutons), `selection` (choix du stylo) |
+| `trace/` | Calcul pur, texte et formes vers des traits : `alphabet`, `formes`, `mise_en_page` |
+| `image/` | Calcul pur : `encre` (analyse des captures), `page_rm` (fichiers `.rm`), `png` |
+| `geometrie.py` | Dimensions et zones de l'écran |
+
+- **Trait** : liste de points `(x, y)` en pixels d'écran, 1404 × 1872. Seuls les arguments de `dessiner` et `gommer` sont en pixels de l'image réduite de moitié ; `trace/formes.py` convertit.
+- **Capture** : `bytes` de 1404 × 1872 gris, 255 = blanc.
+- **Ajouter un outil MCP** : une méthode dans `Dialogue`, puis une fonction `@outil(...)` dans `outils.py`, dont les paramètres portent les noms du schéma.
+
+## Règles de sécurité
+
+La tablette contient les vrais carnets de quelqu'un.
+
+1. Avant d'écrire : `Dialogue._preparer` (bon document à l'écran, stylet levé), puis `_page_inchangee` si les positions viennent d'une image.
+2. Après : contrôler à l'écran. Avec la gomme sélectionnée, un trait simulé **efface** ; d'où le premier trait dans une zone vide.
+3. Dans la barre d'outils, un seul appui puis un contrôle. Ne jamais toucher « Erase all strokes ».
+4. N'annuler que nos propres traits, et rendre à l'utilisateur l'outil qu'il avait.
+5. Pour un essai réel, prévenir l'utilisateur, vérifier que la page est vide, puis la remettre en état.
+6. Dépôt public : ne jamais y mettre carnet, capture, sauvegarde, clé, nom de document ou chemin personnel. Les essais vont dans `sorties/`, ignoré par Git.
+
+## Ce que la tablette nous a appris
+
+Mesuré avec la version 3.29 ; à revérifier après une mise à jour.
+
+- **Stylet** : Linux ignore un évènement identique au précédent, donc la position doit bouger un peu, même au survol.
+- **Nos traits** ont une pression constante (`stylet.PRESSION`) : c'est ainsi que `ecoute.Suivi` les distingue de ceux de l'utilisateur. Ne pas la faire varier.
+- **Coins** : à pleine vitesse, la tablette les déforme. `trace/formes.py` ralentit près d'eux.
+- **Fichiers `.rm`** : enregistrés toutes les 10 secondes environ, trop lent pour discuter. D'où la capture et l'écoute directe.
+- **Capture** : lue dans la mémoire de `xochitl`, dans la zone qui suit `/dev/fb0`. Elle contient de vraies couleurs ; on garde la composante la plus sombre, sinon le jaune est invisible.
+- **Barre d'outils** : le bouton actif est sur fond noir. Les positions sont dans `barre.py` et `selection.py`.
+- **Annuler** retire un trait à la fois, ou une zone de lasso entière.
+- **Défilement** : un glissement de doigt simulé ne fait pas défiler la page.
+- **BusyBox** : pas de `head -n` ; utiliser `sed -n 1p` ou `tail -n`.
+
+## Style
+
+- Code, commentaires, messages et commits en français. Lignes de 125 caractères au plus, sauf descriptions d'outils.
+- Commentaires pour le **pourquoi** et les mesures, pas pour répéter le code.
+- Un message d'erreur est lu par Claude : dire ce qui s'est passé, si quelque chose a été écrit, et quoi faire.
+- Une valeur mesurée n'est définie qu'à un seul endroit.
+- Tout changement de comportement vient avec un test. `tests/simulateur.py` simule la tablette : page, barre, gomme, annulation.

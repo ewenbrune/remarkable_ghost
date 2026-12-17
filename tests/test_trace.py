@@ -1,0 +1,83 @@
+"""Alphabet, formes et mise en page."""
+import math
+import unittest
+
+from remarkable_ghost.appareil.stylet import images_trait
+from remarkable_ghost.trace import formes, mise_en_page
+from remarkable_ghost.trace.alphabet import GLYPHES, annotations, texte
+
+from .simulateur import page_avec
+
+
+class Alphabet(unittest.TestCase):
+    def test_tous_les_caracteres_se_tracent(self):
+        for c in [*GLYPHES, *"éèàêçïôùÉ’−"]:
+            with self.subTest(c):
+                for trait in texte(c, 100, 200):
+                    images_trait(trait)
+
+    def test_caractere_inconnu(self):
+        with self.assertRaises(ValueError):
+            texte("Ω", 0, 100)
+
+    def test_annotations(self):
+        self.assertEqual(annotations([{"souligne": [1, 5, 9]}]), [[(1, 9), (5, 9)]])
+        with self.assertRaises(ValueError):
+            annotations([{"inconnu": 1}])
+
+
+class Formes(unittest.TestCase):
+    def test_toutes_les_formes(self):
+        for genre, n in formes.MINIMUM.items():
+            with self.subTest(genre):
+                traits = formes.tracer_formes([{"forme": genre, "points": [[100, 200], [300, 260], [350, 400]][:n], "texte": "Oui"}])
+                for t in traits:
+                    images_trait(t)
+                with self.assertRaises(ValueError):
+                    formes.tracer_formes([{"forme": genre, "points": []}])
+
+    def test_rectangle_a_l_echelle_de_l_ecran(self):
+        points = [p for t in formes.tracer_formes([{"forme": "rectangle", "points": [[100, 200], [300, 260]]}]) for p in t]
+        self.assertEqual((min(points), max(points)), ((200, 400), (600, 520)))
+
+    def test_rectangle_d_un_seul_trait_lent_aux_coins(self):
+        trait, = formes.tracer_formes([{"forme": "rectangle", "points": [[100, 200], [300, 260]]}])
+        for coin in [(600, 400), (600, 520), (200, 520)]:
+            k = trait.index(coin)
+            self.assertLess(math.dist(trait[k - 1], coin), 1)
+            self.assertLess(math.dist(coin, trait[k + 1]), 1)
+        self.assertGreater(max(map(math.dist, trait, trait[1:])), 4)
+
+    def test_refuse_hors_ecran_bouton_et_trop_long(self):
+        for points in ([[100, 100], [800, 100]], [[10, 10], [200, 200]], [[100, 100], [600, 900]] * 60):
+            with self.assertRaises(ValueError):
+                formes.tracer_formes([{"forme": "ligne", "points": points}])
+
+
+class MiseEnPage(unittest.TestCase):
+    def test_place_sous_le_message_sans_toucher_au_texte(self):
+        g = page_avec((300, 400), (500, 900))
+        lignes, y, corps, _ = mise_en_page.chercher_place(g, "Oui", bas=400)
+        self.assertEqual((lignes, corps), (["Oui"], 45))
+        self.assertGreater(y - corps, 900)
+
+    def test_message_mal_situe_repond_sous_tout_le_reste(self):
+        y = mise_en_page.chercher_place(page_avec((300, 400), (700, 800)), "Oui")[1]
+        self.assertGreater(y, 800)
+
+    def test_ecrit_plus_petit_ou_ailleurs_si_la_place_manque(self):
+        self.assertEqual(mise_en_page.chercher_place(page_avec((0, 1750)), "Oui", bas=1750)[2], 32)
+        self.assertLess(mise_en_page.chercher_place(page_avec((1000, 1872)), "Oui", bas=1800)[1], 1000)
+        self.assertIsNone(mise_en_page.chercher_place(page_avec((0, 1872)), "Oui"))
+
+    def test_coupe_les_lignes(self):
+        lignes = mise_en_page.couper("un mot " * 30 + "\nfin", 45)
+        self.assertGreater(len(lignes), 2)
+        self.assertEqual(lignes[-1], "fin")
+
+    def test_fleche_devant_la_reponse(self):
+        g = page_avec((300, 400), (700, 800))
+        ys = [y for t in mise_en_page.fleche(g) for _, y in t]
+        attendu = mise_en_page.chercher_place(g, "Oui").y
+        self.assertTrue(attendu - 45 < min(ys) and max(ys) <= attendu)
+        self.assertEqual(mise_en_page.fleche(page_avec((0, 1872))), [])

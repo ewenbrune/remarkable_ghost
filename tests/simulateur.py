@@ -1,0 +1,130 @@
+"""Tablette simulée : elle reçoit les vrais évènements du stylet et rend de vraies captures."""
+import math
+import struct
+import time
+from unittest.mock import patch
+
+from remarkable_ghost.appareil import barre, documents, ecran, selection, stylet
+from remarkable_ghost.appareil.ecoute import Ecoute
+from remarkable_ghost.appareil.stylet import images_trait
+from remarkable_ghost.dialogue import Dialogue
+from remarkable_ghost.geometrie import HAUTEUR, LARGEUR
+
+
+def page_avec(*bandes):
+    """Écran blanc, avec des bandes de texte [y0, y1[."""
+    g = bytearray(b"\xff") * (LARGEUR * HAUTEUR)
+    for y0, y1 in bandes:
+        g[y0 * LARGEUR:y1 * LARGEUR] = bytes(LARGEUR * (y1 - y0))
+    return bytes(g)
+
+
+def ecrire(suivi, points, pression=900, heure=0.0):
+    for image in images_trait(points, pression=pression):
+        for k in range(7):
+            suivi.stylet(*struct.unpack_from("<HHi", image, k * 16 + 8), heure)
+
+
+class TabletteSimulee:
+    """Page, barre d'outils et annulation, pilotées par les évènements du stylet."""
+
+    def __init__(self, bouton="stylo"):
+        self.bouton, self.genre, self.ouverte, self.menu = bouton, 1, False, False
+        self.reglages = {i: [1, 0] for i in range(9)}
+        self.lasso, self.menu_gomme = True, False
+        self.page, self.historique, self.encre = bytearray(b"\xff") * (LARGEUR * HAUTEUR), [], 0
+
+    def carre(self, g, x, y, r, valeur=0):
+        for ligne in range(max(0, int(y) - r), min(HAUTEUR, int(y) + r + 1)):
+            a, b = max(0, int(x) - r), min(LARGEUR, int(x) + r + 1)
+            g[ligne * LARGEUR + a:ligne * LARGEUR + b] = bytes([valeur]) * (b - a)
+
+    def cases(self):
+        noms, cases = selection.couleurs(selection.TYPES[self.genre])
+        return cases[:len(noms)]
+
+    def capturer(self):
+        g = bytearray(self.page)
+        for k in range(90):
+            self.carre(g, 56 + 19 * math.cos(k / 14), 56 + 19 * math.sin(k / 14), 1)
+        if self.ouverte:
+            for y in range(112, HAUTEUR):
+                g[y * LARGEUR:y * LARGEUR + 112] = b"\xff" * 112
+            self.carre(g, *barre.BOUTONS[self.bouton], 55)
+            if self.bouton == "gomme" and self.lasso:
+                self.carre(g, 38, 486, 2, 255)
+            if self.menu_gomme:
+                self.carre(g, *barre.MODES_GOMME[self.lasso], 55)
+        if self.menu:
+            for y in range(112, 1180):
+                g[y * LARGEUR + 112:y * LARGEUR + 512] = b"\xff" * 400
+            self.carre(g, *barre.CASES_TYPES[self.genre], 55)
+            if self.genre != 2:
+                self.carre(g, *selection.CASES_EPAISSEURS[self.reglages[self.genre][0]], 55)
+            self.carre(g, *self.cases()[self.reglages[self.genre][1]], 55)
+        return bytes(g)
+
+    def envoyer(self, images, delai=0):
+        etat, trait = {}, []
+        for image in images:
+            for k in range(7):
+                genre, code, valeur = struct.unpack_from("<HHi", image, k * 16 + 8)
+                etat[genre, code] = valeur
+            if etat[1, 330]:
+                trait.append((etat[3, 1] / 15725 * LARGEUR, (1 - etat[3, 0] / 20966) * HAUTEUR))
+            elif trait:
+                self.geste(trait)
+                trait = []
+
+    def geste(self, trait):
+        (x, y), appui = trait[0], max(math.dist(trait[0], p) for p in trait) < 5
+        pres = lambda case: max(abs(x - case[0]), abs(y - case[1])) < 50
+        if appui and pres(barre.CERCLE):
+            self.ouverte = not self.ouverte
+        elif appui and self.ouverte and x < 112:
+            if pres(barre.ANNULER) and self.historique:
+                self.page = self.historique.pop()
+            for nom, case in barre.BOUTONS.items():
+                if pres(case):
+                    self.menu = nom == self.bouton == "stylo" and not self.menu
+                    self.menu_gomme = nom == self.bouton == "gomme" and not self.menu_gomme
+                    self.bouton = nom
+        elif appui and self.menu_gomme:
+            self.lasso = pres(barre.MODES_GOMME[1])
+        elif appui and self.menu:
+            for i, case in enumerate(barre.CASES_TYPES):
+                if pres(case):
+                    self.genre = i
+                    return
+            for rang, cases in enumerate(([] if self.genre == 2 else selection.CASES_EPAISSEURS, self.cases())):
+                for i, case in enumerate(cases):
+                    if pres(case):
+                        self.reglages[self.genre][rang] = i
+        else:
+            gomme = self.bouton == "gomme"
+            avant = bytearray(self.page)
+            if gomme and self.lasso:
+                for y in range(HAUTEUR):
+                    xs = sorted(a + (y - b) * (c - a) / (d - b) for (a, b), (c, d) in zip(trait, trait[1:] + trait[:1])
+                                if (b <= y) != (d <= y))
+                    for x0, x1 in zip(xs[::2], xs[1::2]):
+                        self.page[y * LARGEUR + int(x0):y * LARGEUR + int(x1)] = b"\xff" * (int(x1) - int(x0))
+                trait = []
+            for p in trait:
+                self.carre(self.page, *p, 20 if gomme else 3, 255 if gomme else self.encre)
+            if avant != self.page:
+                self.historique.append(avant)
+
+
+def brancher(test, bouton="stylo"):
+    """(tablette simulée, dialogue relié à elle), le temps du test."""
+    t, d = TabletteSimulee(bouton), Dialogue(Ecoute())
+    for cible, nom, valeur in [(ecran, "capturer", t.capturer), (stylet, "envoyer", t.envoyer), (time, "sleep", lambda s: None),
+                               (d.ecoute, "demarrer", lambda: None),
+                               (documents, "trouver", lambda c=None: {"id": "d", "visibleName": "T"}),
+                               (documents, "affichage", lambda: documents.Affichage(True, "d")),
+                               (documents, "exiger_affiche", lambda doc: None)]:
+        p = patch.object(cible, nom, valeur)
+        p.start()
+        test.addCleanup(p.stop)
+    return t, d

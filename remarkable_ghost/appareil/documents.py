@@ -1,32 +1,11 @@
-"""Accès SSH à la tablette."""
+"""Documents de la tablette, et celui qui est à l'écran d'après son journal."""
 import json
-import os
 import re
-import subprocess
 from typing import NamedTuple
 
+from .connexion import ErreurTablette, executer
+
 BASE = "/home/root/.local/share/remarkable/xochitl"
-
-
-class ErreurTablette(Exception):
-    pass
-
-
-def commande_ssh() -> list[str]:
-    """Commande SSH, réglable par REMARKABLE_CLE et REMARKABLE_HOTE."""
-    return ["ssh", "-i", os.environ.get("REMARKABLE_CLE", "~/.ssh/remarkable_zk"),
-            # Connexion partagée : 50 ms par commande au lieu de 330.
-            "-o", "ControlMaster=auto", "-o", "ControlPath=~/.ssh/ghost-%C", "-o", "ControlPersist=120",
-            "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
-            "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=8",
-            os.environ.get("REMARKABLE_HOTE", "root@10.11.99.1")]
-
-
-def executer(commande: str) -> bytes:
-    r = subprocess.run(commande_ssh() + [commande], stdin=subprocess.DEVNULL, capture_output=True)
-    if r.returncode:
-        raise ErreurTablette(f"échec SSH (code {r.returncode}) : {r.stderr.decode(errors='replace').strip()}")
-    return r.stdout
 
 
 def documents() -> list[dict]:
@@ -99,6 +78,16 @@ def page_recente(doc: dict) -> tuple[str, int, int]:
 
 def contenu(chemin: str) -> bytes:
     return executer(f"cat {BASE}/{chemin}")
+
+
+def un_document_est_affiche() -> bool:
+    """Faux seulement si le journal dit que rien n'est ouvert."""
+    a = affichage()
+    return bool(a.ident) or not a.connu
+
+
+def nom_affiche() -> str | None:
+    return trouver()["visibleName"] if un_document_est_affiche() else None
 
 
 def exiger_affiche(doc: dict) -> None:

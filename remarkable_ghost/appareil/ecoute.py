@@ -4,9 +4,9 @@ import subprocess
 import threading
 import time
 
-from . import HAUTEUR
+from ..geometrie import HAUTEUR
 from .stylet import CAPTEUR_X, EV_ABS, EV_KEY, EV_SYN, PERIPHERIQUE, PRESSION
-from .tablette import ErreurTablette, commande_ssh
+from .connexion import ErreurTablette, commande_ssh
 
 DOIGTS = "/dev/input/event2"
 GLISSEMENT = 60         # au-delà, un doigt a sans doute fait défiler ou tourné la page
@@ -80,7 +80,7 @@ class Suivi:
 
 
 class Ecoute:
-    """Deux flux SSH permanents, relus par des fils d'exécution."""
+    """Deux flux SSH permanents, relus par des fils d'exécution. Le verrou protège `suivi`."""
 
     def __init__(self):
         self.suivi, self.verrou, self.flux = Suivi(), threading.Lock(), []
@@ -104,6 +104,43 @@ class Ecoute:
         for p in self.flux:
             p.terminate()
         self.flux = []
+
+    @property
+    def bas(self):
+        """Bas du dernier texte à l'écran, ou None si la page a pu bouger."""
+        with self.verrou:
+            return self.suivi.bas
+
+    @bas.setter
+    def bas(self, valeur):
+        with self.verrou:
+            self.suivi.bas = valeur
+
+    @property
+    def stylet_proche(self):
+        with self.verrou:
+            return self.suivi.proche
+
+    def gestes(self):
+        """Valeur qui change dès que l'utilisateur fait un geste au stylet."""
+        with self.verrou:
+            return id(self.suivi), self.suivi.traits
+
+    def prendre_message(self, silence):
+        """Vrai une seule fois par message, quand l'utilisateur a fini de l'écrire."""
+        with self.verrou:
+            fini = self.suivi.message_fini(silence, time.monotonic())
+            if fini:
+                self.suivi.nouveau = False
+            return fini
+
+    def attendre_stylet_leve(self, limite=15):
+        fin = time.monotonic() + limite
+        while time.monotonic() < fin:
+            if not self.stylet_proche:
+                return
+            time.sleep(0.2)
+        raise ErreurTablette("le stylet est toujours près de l'écran : demander de le lever")
 
     def _lire(self, p, traiter, suivi):
         while len(bloc := p.stdout.read(16)) == 16:

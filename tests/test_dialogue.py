@@ -1,0 +1,143 @@
+"""Conversation complète sur la tablette simulée."""
+import unittest
+from unittest.mock import patch
+
+from remarkable_ghost.appareil import stylet
+from remarkable_ghost.appareil.connexion import ErreurTablette
+from remarkable_ghost.appareil.stylet import images_trait
+from remarkable_ghost.geometrie import LARGEUR
+from remarkable_ghost.trace import mise_en_page
+
+from .simulateur import brancher, ecrire
+
+
+class Conversation(unittest.TestCase):
+    def test_attend_signale_et_repond_dessous(self):
+        t, d = brancher(self)
+        ecrire(d.ecoute.suivi, [(200, 500), (240, 560)])
+        self.assertTrue(d.attendre(0, 0).startswith(b"\x89PNG"))
+        encre = [i % LARGEUR for i, v in enumerate(t.page) if v == 0]
+        self.assertTrue(encre and max(encre) < mise_en_page.GAUCHE - mise_en_page.MARGE)    # la flèche ne gêne pas la réponse
+        self.assertIsNone(d.attendre(0, 0))
+        self.assertEqual(d.repondre("Oui"), ("T", True))
+        self.assertGreater(d.ecoute.bas, 600)
+
+    def test_pas_de_fleche_si_le_stylet_est_proche(self):
+        t, d = brancher(self)
+        d.ecoute.suivi.proche = True
+        d._signaler(t.capturer())
+        self.assertNotIn(0, t.page)
+
+    def test_refuse_de_dessiner_si_la_page_a_bouge(self):
+        t, d = brancher(self)
+        formes = [{"forme": "ligne", "points": [[100, 100], [200, 100]]}]
+        with self.assertRaisesRegex(ErreurTablette, "lire_page"):
+            d.dessiner(formes)                                  # aucune image vue
+        t.carre(t.page, 700, 700, 60)
+        d.lire()
+        t.page[:] = b"\xff" * len(t.page)
+        with self.assertRaisesRegex(ErreurTablette, "lire_page"):
+            d.dessiner(formes)
+        self.assertNotIn(0, t.page)
+
+    def test_essaie_un_seul_trait_avant_de_dessiner(self):
+        t, d = brancher(self)
+        t.carre(t.page, 300, 640, 60)
+        d.lire()
+        sur_le_texte = {"forme": "ligne", "points": [[130, 320], [160, 320]]}
+        with self.assertRaisesRegex(ErreurTablette, "zone vide"):
+            d.dessiner([sur_le_texte])
+        with patch.object(stylet, "tracer") as tracer, patch.object(d.selection, "revenir_au_stylo", return_value=False), \
+                self.assertRaisesRegex(ErreurTablette, "stylo"):
+            d.dessiner([sur_le_texte, {"forme": "ligne", "points": [[100, 100], [200, 100]]}])
+        essai, = tracer.call_args[0][0]
+        self.assertEqual((essai[0], essai[-1]), ((200, 200), (400, 200)))
+
+
+class Outils(unittest.TestCase):
+    def test_change_d_outil_puis_remet_celui_de_l_utilisateur(self):
+        t, d = brancher(self, "gomme")
+        d.choisir_outil("marqueur", "epais", "rouge")
+        self.assertEqual((t.bouton, t.genre, t.reglages[6], t.ouverte, t.menu), ("stylo", 6, [2, 4], False, False))
+        d.choisir_outil("surligneur", couleur="vert")
+        self.assertEqual((t.genre, t.reglages[2][1]), (2, 4))
+        d.rendre_outil()
+        self.assertEqual((t.bouton, t.genre, t.ouverte, t.menu), ("gomme", 1, False, False))
+        self.assertEqual(t.reglages, {i: [1, 0] for i in range(9)})
+        self.assertIsNone(d.selection.origine)
+
+    def test_ne_remet_rien_si_l_utilisateur_a_choisi_entre_temps(self):
+        t, d = brancher(self)
+        d.choisir_outil("marqueur")
+        t.bouton = "texte"
+        d.rendre_outil()
+        self.assertEqual((t.bouton, t.genre, t.ouverte), ("texte", 6, False))
+
+    def test_repasse_au_stylo_et_ecrit(self):
+        t, d = brancher(self, "gomme")
+        d.repondre("Oui")
+        self.assertEqual((t.bouton, t.ouverte), ("stylo", False))
+        self.assertIn(0, t.page)
+
+    def test_gomme_seulement_la_zone_et_annule(self):
+        t, d = brancher(self)
+        d.lire()
+        d.dessiner([{"forme": "ligne", "points": [[100, 300], [600, 300]]}, {"forme": "ligne", "points": [[100, 500], [600, 500]]}])
+        dessin = bytes(t.page)
+        d.gommer([[[200, 280], [400, 320]], [[300, 700], [400, 800]]])
+        self.assertEqual((t.bouton, t.ouverte), ("stylo", False))
+        self.assertEqual([t.page[600 * LARGEUR + x] for x in (300, 600, 1000)], [0, 255, 0])
+        self.assertEqual(t.page[1000 * LARGEUR + 600], 0)
+        self.assertEqual(d.annuler()[:2], ("effacement", True))
+        self.assertEqual(t.page, dessin)
+        self.assertEqual(d.annuler()[:2], ("dessin", True))
+        self.assertNotIn(0, t.page)
+        with self.assertRaisesRegex(ErreurTablette, "aucune action"):
+            d.annuler()
+
+    def test_annule_la_reponse_mais_jamais_l_utilisateur(self):
+        t, d = brancher(self)
+        t.envoyer(images_trait([(300, 300), (500, 300)]))
+        utilisateur = bytes(t.page)
+        d.repondre("Une réponse de\nplusieurs traits")
+        self.assertEqual(d.annuler()[:2], ("réponse", True))
+        self.assertEqual(t.page, utilisateur)
+        d.repondre("Oui")
+        ecrire(d.ecoute.suivi, [(300, 900), (500, 900)])
+        with self.assertRaisesRegex(ErreurTablette, "aucune action"):
+            d.annuler()
+        self.assertFalse(t.ouverte)
+
+    def test_encre_claire(self):
+        t, d = brancher(self)
+        t.encre = 230
+        d.lire()
+        d.dessiner([{"forme": "ligne", "points": [[100, 300], [600, 300]]}])
+        d.gommer([[[200, 280], [400, 320]]])
+        self.assertEqual([d.annuler()[:2], d.annuler()[:2]], [("effacement", True), ("dessin", True)])
+        self.assertEqual(set(t.page), {255})
+
+    def test_gommer_dans_le_vide(self):
+        _, d = brancher(self)
+        d.lire()
+        with self.assertRaisesRegex(ErreurTablette, "rien n'a été effacé"):
+            d.gommer([[[200, 280], [400, 320]]])
+        self.assertEqual(d.historique.actions, [])
+
+    def test_lasso_de_forme_libre_et_mode_de_gomme_remis(self):
+        t, d = brancher(self, "gomme")
+        t.lasso = False
+        for x in (400, 1000):
+            t.carre(t.page, x, 1000, 30)
+        d.lire()
+        d.gommer([[[150, 450], [300, 450], [150, 600]]])        # triangle autour du premier carré
+        self.assertEqual([t.page[1000 * LARGEUR + x] for x in (400, 1000)], [255, 0])
+        self.assertEqual((t.bouton, t.lasso, t.ouverte, t.menu_gomme), ("gomme", False, False, False))
+        self.assertEqual(d.annuler()[:2], ("effacement", True))
+        self.assertEqual(t.page[1000 * LARGEUR + 400], 0)
+
+    def test_zones_refusees(self):
+        _, d = brancher(self)
+        for zone in ([[200, 200]], [[200, 200], [200, 300]], [[20, 200], [200, 300]], [[600, 20], [690, 60]], [[100, 100], [800, 200]]):
+            with self.assertRaises(ValueError):
+                d.gommer([zone])

@@ -1,0 +1,110 @@
+"""Outils proposés à Claude : description, paramètres et appel, au même endroit.
+
+Chaque fonction reçoit le dialogue et ses arguments ; elle renvoie (texte, image PNG ou None).
+"""
+from .appareil import selection
+from .geometrie import ECHELLE, HAUTEUR, LARGEUR
+
+OUTILS = {}                     # nom -> (fonction, définition MCP)
+
+CARNET = {"type": "string", "description": "Nom exact du document attendu : refuse d'écrire si un autre est ouvert. Facultatif."}
+POINT = {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}
+REPERE = (f"Positions en pixels de la dernière image reçue ({LARGEUR // ECHELLE} × {HAUTEUR // ECHELLE}, origine en haut "
+          "à gauche) : appeler lire_page avant si besoin.")
+
+
+def outil(description, requis=(), lecture=False, destructif=False, **proprietes):
+    """Enregistre une fonction comme outil MCP, sous son propre nom."""
+    def enregistrer(fonction):
+        annotations = {"readOnlyHint": True} if lecture else {"readOnlyHint": False, "destructiveHint": destructif}
+        schema = {"type": "object", "properties": proprietes}
+        if requis:
+            schema["required"] = list(requis)
+        OUTILS[fonction.__name__] = (fonction, {"name": fonction.__name__, "annotations": annotations,
+                                                "description": description, "inputSchema": schema})
+        return fonction
+    return enregistrer
+
+
+@outil("Renvoie l'image de l'écran de la tablette, texte imprimé compris.", lecture=True)
+def lire_page(d):
+    nom, image = d.lire()
+    return (f"Écran : « {nom} »." if nom else "Écran : aucun document ouvert."), image
+
+
+@outil("Attend que l'utilisateur écrive puis s'arrête, et renvoie l'image de l'écran. Si rien n'arrive, le dit : on peut "
+       "rappeler l'outil.", lecture=True,
+       delai={"type": "integer", "minimum": 5, "maximum": 600, "default": 120, "description": "Attente maximale, en secondes."},
+       silence={"type": "number", "minimum": 1, "maximum": 60, "default": 2.5,
+                "description": "Secondes sans changement avant de considérer le message terminé."})
+def attendre_message(d, delai=120, silence=2.5):
+    image = d.attendre(min(int(delai), 600), float(silence))
+    return ("Nouveau message :" if image else "Rien de nouveau pour l'instant."), image
+
+
+@outil("Écrit un texte court au stylet dans une zone vide de l'écran, si possible sous le dernier message. Le document doit "
+       "être ouvert, stylet levé. Avec `attendre`, renvoie ensuite l'image du message suivant. Caractères : lettres, accents "
+       "français, chiffres, ponctuation simple et + - = ≡ ≠ × · / ² ³ → ✓.", requis=["message"],
+       message={"type": "string", "description": "Texte ; les retours à la ligne sont conservés."},
+       attendre={"type": "integer", "minimum": 0, "maximum": 600, "default": 0,
+                 "description": "Après l'écriture, secondes d'attente du message suivant. 300 pour discuter."},
+       carnet=CARNET)
+def repondre(d, message, attendre=0, carnet=None):
+    nom, dessous = d.repondre(message, carnet)
+    texte = f"Réponse écrite dans « {nom} »" + ("." if dessous else ", au-dessus faute de place en dessous.")
+    if not attendre:
+        return texte, None
+    suite, image = attendre_message(d, attendre)
+    return f"{texte} {suite}", image
+
+
+@outil("Dessine au stylet sur la page affichée : entourer, souligner, relier, faire un schéma ou une courbe. " + REPERE
+       + " Peut recouvrir ce qui est écrit : viser avec soin ; au moins un trait doit passer dans le vide. Renvoie l'image du "
+       "résultat, à vérifier.", requis=["formes"],
+       formes={"type": "array", "minItems": 1, "maxItems": 100, "items": {
+           "type": "object", "required": ["forme", "points"], "properties": {
+               "forme": {"type": "string", "enum": ["ligne", "fleche", "rectangle", "ellipse", "courbe", "texte"]},
+               "points": {"type": "array", "minItems": 1, "maxItems": 300, "items": POINT,
+                          "description": "ligne, fleche : points reliés, la pointe au dernier. rectangle, ellipse : deux coins "
+                                         "opposés du cadre. courbe : points où passer, au moins 3. texte : un point, début de "
+                                         "la ligne de base."},
+               "texte": {"type": "string", "description": "Pour « texte » : une ligne."},
+               "hauteur": {"type": "number", "minimum": 8, "maximum": 100, "default": 20,
+                           "description": "Pour « texte » : hauteur des majuscules."}}}},
+       carnet=CARNET)
+def dessiner(d, formes, carnet=None):
+    nom, image = d.dessiner(formes, carnet)
+    return f"Dessin tracé dans « {nom} ». Vérifie sur l'image qu'il est bien placé.", image
+
+
+@outil("Efface au lasso toute l'encre d'une ou plusieurs zones de la page affichée. Coupe net sur le contour : un trait à "
+       "cheval n'est effacé que dans la zone. " + REPERE + " Rester à x > 60. N'efface pas le texte imprimé. L'outil de "
+       "l'utilisateur est remis ensuite. Renvoie l'image du résultat.", requis=["zones"], destructif=True,
+       zones={"type": "array", "minItems": 1, "maxItems": 20,
+              "items": {"type": "array", "minItems": 2, "maxItems": 100, "items": POINT},
+              "description": "Chaque zone : deux coins opposés d'un rectangle, ou au moins trois points d'un contour libre, "
+                             "fermé automatiquement, pour passer entre des textes à garder."},
+       carnet=CARNET)
+def gommer(d, zones, carnet=None):
+    nom, image = d.gommer(zones, carnet)
+    return f"Effacé dans « {nom} ». Vérifie le résultat sur l'image.", image
+
+
+@outil("Annule ta dernière action (réponse, dessin ou effacement) ; rappeler pour la précédente. Refuse si l'utilisateur a "
+       "écrit depuis. Renvoie l'image du résultat.", carnet=CARNET)
+def annuler(d, carnet=None):
+    action, complet, image = d.annuler(carnet)
+    return f"Annulé : {action}." + ("" if complet else " Il en reste peut-être une partie, regarde l'image."), image
+
+
+@outil("Choisit le stylo de tes prochains traits. L'outil de l'utilisateur est remis automatiquement avant d'attendre son "
+       "message. Inutile avant gommer. Prend quelques secondes. Couleurs grises à l'écran de la reMarkable 2, visibles à "
+       "l'export.", requis=["outil"],
+       outil={"type": "string", "enum": selection.TYPES + ["gomme"]},
+       epaisseur={"type": "string", "enum": selection.EPAISSEURS, "description": "Sauf surligneur et gomme."},
+       couleur={"type": "string", "enum": selection.COULEURS_PERMISES,
+                "description": "Le choix dépend de l'outil ; surligneur : jaune, bleu, rose, orange, vert, gris."},
+       carnet=CARNET)
+def choisir_outil(d, outil, epaisseur=None, couleur=None, carnet=None):
+    d.choisir_outil(outil, epaisseur, couleur, carnet)
+    return f"Outil choisi : {outil}.", None

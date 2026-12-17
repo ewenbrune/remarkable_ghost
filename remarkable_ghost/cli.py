@@ -4,18 +4,18 @@ import json
 import sys
 from pathlib import Path
 
-from . import LARGEUR
-from .alphabet import annotations
-from .page import ecrire_png, lire_traits
-from .stylet import envoyer, images_trait
-from .tablette import ErreurTablette, contenu, exiger_affiche, page_recente, trouver
+from .appareil import documents, stylet
+from .appareil.connexion import ErreurTablette
+from .geometrie import LARGEUR
+from .image.page_rm import ecrire_png, lire_traits
+from .trace.alphabet import annotations
 
 
 def lire(a) -> None:
-    chemin, _, age = page_recente(trouver(a.carnet))
+    chemin, _, age = documents.page_recente(documents.trouver(a.carnet))
     if not chemin:
         raise ErreurTablette(f"« {a.carnet} » ne contient aucune page écrite")
-    traits, illisibles = lire_traits(contenu(chemin))
+    traits, illisibles = lire_traits(documents.contenu(chemin))
     w, h = ecrire_png(a.sortie, traits)
     print(f"{a.sortie} : {len(traits)} traits, {w}x{h}, page enregistrée il y a {age} s")
     if illisibles:
@@ -26,13 +26,13 @@ def tracer(a) -> None:
     traits = annotations(json.loads(a.notes.read_text(encoding="utf-8")))
     if not traits:
         raise ValueError("aucune annotation à tracer")
-    images = [i for t in traits for i in images_trait(t, a.pas, a.pression)]
+    images = [i for t in traits for i in stylet.images_trait(t, a.pas, a.pression)]
     if a.apercu:
         ecrire_png(a.apercu, [(17, [(x - LARGEUR / 2, y) for x, y in t]) for t in traits])
         print(f"{a.apercu} : aperçu de {len(traits)} traits, rien n'a été envoyé à la tablette")
         return
-    exiger_affiche(trouver(a.carnet))
-    envoyer(images, a.delai)
+    documents.exiger_affiche(documents.trouver(a.carnet))
+    stylet.envoyer(images, a.delai)
     print(f"tracé dans « {a.carnet} » : {len(traits)} traits")
 
 

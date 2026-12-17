@@ -1,10 +1,10 @@
 """Décodage des pages .rm (version 6) et rendu en PNG, sans dépendance."""
 import math
 import struct
-import zlib
 from pathlib import Path
 
-from . import HAUTEUR, LARGEUR
+from ..geometrie import HAUTEUR, LARGEUR
+from .png import encoder
 
 ENTETE = b"reMarkable .lines file, version=6"
 TAILLE_ENTETE = 43
@@ -82,17 +82,7 @@ def lire_traits(b: bytes) -> tuple[list[tuple[int, list]], int]:
     return traits, illisibles
 
 
-def png_gris(image: bytes, w: int, h: int) -> bytes:
-    """Encode une image en niveaux de gris, un octet par pixel."""
-    def bloc(nom: bytes, d: bytes) -> bytes:
-        return struct.pack(">I", len(d)) + nom + d + struct.pack(">I", zlib.crc32(nom + d))
-
-    lignes = b"".join(b"\0" + image[y * w:(y + 1) * w] for y in range(h))
-    return (b"\x89PNG\r\n\x1a\n" + bloc(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0))
-            + bloc(b"IDAT", zlib.compress(lignes)) + bloc(b"IEND", b""))
-
-
-def png(traits, echelle: float = 0.6, epaisseur: float = 3.5) -> tuple[bytes, int, int]:
+def dessiner(traits, echelle: float = 0.6, epaisseur: float = 3.5) -> tuple[bytes, int, int]:
     """Dessine les traits : (image PNG, largeur, hauteur).
 
     L'image s'agrandit si la page dépasse l'écran.
@@ -121,11 +111,11 @@ def png(traits, echelle: float = 0.6, epaisseur: float = 3.5) -> tuple[bytes, in
                         gris = int(255 * (1 - min(1.0, couvert)))
                         image[y * w + x] = min(image[y * w + x], gris)
 
-    return png_gris(bytes(image), w, h), w, h
+    return encoder(bytes(image), w, h), w, h
 
 
 def ecrire_png(chemin: Path, traits, **options) -> tuple[int, int]:
-    image, w, h = png(traits, **options)
+    image, w, h = dessiner(traits, **options)
     chemin.parent.mkdir(parents=True, exist_ok=True)
     chemin.write_bytes(image)
     return w, h

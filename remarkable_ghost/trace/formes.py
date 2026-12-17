@@ -1,12 +1,9 @@
-"""Formes simples -> traits de stylet. Coordonnées en pixels de l'image renvoyée (écran réduit de moitié)."""
+"""Formes simples -> traits de stylet. Points donnés en pixels de l'image montrée à Claude."""
 import math
 
-from . import HAUTEUR, LARGEUR
+from ..geometrie import COIN, ECHELLE, HAUTEUR, LARGEUR, PAS
 from .alphabet import lisser, texte
 
-ECHELLE = 2                         # image -> écran
-BOUTON = 90                         # coin en haut à gauche : le bouton du menu, à ne pas toucher
-PAS_MAX = 5                         # pixels entre deux positions du stylet, comme dans dialogue.PAS
 POSITIONS_MAX = 10000               # soit environ 20 secondes de tracé
 MINIMUM = {"ligne": 2, "fleche": 2, "rectangle": 2, "ellipse": 2, "courbe": 3, "texte": 1}
 
@@ -17,7 +14,7 @@ def _droites(points):
     for (ax, ay), (bx, by) in zip(points, points[1:]):
         longueur, fait = math.hypot(bx - ax, by - ay), 0.0
         while longueur - fait > 0.5:
-            fait += min(PAS_MAX, max(0.3, min(fait, longueur - fait) / 10))
+            fait += min(PAS, max(0.3, min(fait, longueur - fait) / 10))
             trait.append((ax + (bx - ax) * fait / longueur, ay + (by - ay) * fait / longueur))
         trait.append((bx, by))
     return trait
@@ -78,8 +75,8 @@ def tracer_formes(formes):
     for x, y in (p for t in traits for p in t):
         if not (0 <= x <= LARGEUR and 0 <= y <= HAUTEUR):
             raise ValueError(f"point hors de l'écran : {x / ECHELLE:.0f}, {y / ECHELLE:.0f}")
-        if x < BOUTON and y < BOUTON:
+        if x < COIN and y < COIN:
             raise ValueError("le coin en haut à gauche est réservé au bouton du menu")
-    if sum(math.ceil(math.dist(a, b) / PAS_MAX) for t in traits for a, b in zip(t, t[1:])) > POSITIONS_MAX:
+    if sum(math.ceil(math.dist(a, b) / PAS) for t in traits for a, b in zip(t, t[1:])) > POSITIONS_MAX:
         raise ValueError("dessin trop long : le découper en plusieurs appels")
     return traits

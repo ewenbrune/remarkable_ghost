@@ -4,8 +4,8 @@ import struct
 import subprocess
 import time
 
-from . import HAUTEUR, LARGEUR
-from .tablette import ErreurTablette, commande_ssh
+from ..geometrie import HAUTEUR, LARGEUR, PAS
+from .connexion import ErreurTablette, commande_ssh
 
 PERIPHERIQUE = "/dev/input/event1"          # reMarkable 2
 CAPTEUR_X, CAPTEUR_Y = 20966, 15725         # étendue du capteur, tourné de 90 degrés
@@ -66,3 +66,13 @@ def envoyer(images: list[bytes], delai: float = 0.004) -> None:
         code = p.wait()
     if code:
         raise ErreurTablette(f"échec SSH pendant le tracé (code {code})")
+
+
+def tracer(traits) -> None:
+    """Trace à la vitesse d'écriture."""
+    envoyer(survol(*traits[0][0]) + [i for t in traits for i in images_trait(t, PAS)], 0.002)
+
+
+def appuyer(x: float, y: float, fois: int = 1) -> None:
+    """Appuie brièvement sur un bouton."""
+    envoyer(images_appui(x, y) * fois)
