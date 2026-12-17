@@ -6,13 +6,30 @@ from .alphabet import lisser, texte
 
 ECHELLE = 2                         # image -> écran
 BOUTON = 90                         # coin en haut à gauche : le bouton du menu, à ne pas toucher
-LONGUEUR_MAX = 40000                # pixels d'écran, soit environ 20 secondes de tracé
+PAS_MAX = 5                         # pixels entre deux positions du stylet, comme dans dialogue.PAS
+POSITIONS_MAX = 10000               # soit environ 20 secondes de tracé
 MINIMUM = {"ligne": 2, "fleche": 2, "rectangle": 2, "ellipse": 2, "courbe": 3, "texte": 1}
 
 
-def _segments(points):
-    """Un trait par segment : la tablette arrondit les coins d'un trait continu."""
-    return [[a, b] for a, b in zip(points, points[1:])]
+def _droites(points):
+    """Ligne brisée en un seul trait, qui ralentit près des coins : sinon la tablette les déforme."""
+    trait = [points[0]]
+    for (ax, ay), (bx, by) in zip(points, points[1:]):
+        longueur, fait = math.hypot(bx - ax, by - ay), 0.0
+        while longueur - fait > 0.5:
+            fait += min(PAS_MAX, max(0.3, min(fait, longueur - fait) / 10))
+            trait.append((ax + (bx - ax) * fait / longueur, ay + (by - ay) * fait / longueur))
+        trait.append((bx, by))
+    return trait
+
+
+def _lentement(points, pas=1.5):
+    """Positions rapprochées, donc stylet lent : les courbes restent régulières."""
+    trait = [points[0]]
+    for (ax, ay), (bx, by) in zip(points, points[1:]):
+        n = max(1, math.ceil(math.hypot(bx - ax, by - ay) / pas))
+        trait += [(ax + (bx - ax) * k / n, ay + (by - ay) * k / n) for k in range(1, n + 1)]
+    return trait
 
 
 def tracer_forme(f):
@@ -25,20 +42,20 @@ def tracer_forme(f):
     if genre == "texte":
         return texte(f.get("texte", ""), *points[0], float(f.get("hauteur", 20)) * ECHELLE)
     if genre == "courbe":
-        return [lisser(points, 16)]
+        return [_lentement(lisser(points, 16))]
     if genre in ("rectangle", "ellipse"):
         (ax, ay), (bx, by) = points[:2]
         if genre == "rectangle":
-            return _segments([(ax, ay), (bx, ay), (bx, by), (ax, by), (ax, ay)])
+            return [_droites([(ax, ay), (bx, ay), (bx, by), (ax, by), (ax, ay)])]
         cx, cy, rx, ry = (ax + bx) / 2, (ay + by) / 2, abs(bx - ax) / 2, abs(by - ay) / 2
-        return [[(cx + rx * math.cos(a), cy + ry * math.sin(a))
-                 for a in (2 * math.pi * k / 48 - math.pi / 2 for k in range(50))]]
-    traits = _segments(points)
+        return [_lentement([(cx + rx * math.cos(a), cy + ry * math.sin(a))
+                            for a in (2 * math.pi * k / 90 - math.pi / 2 for k in range(92))])]
+    traits = [_droites(points)]
     if genre == "fleche":
         (ax, ay), (bx, by) = points[-2:]
         angle, pointe = math.atan2(by - ay, bx - ax), min(36, math.hypot(bx - ax, by - ay) / 2)
-        traits += [[(bx, by), (bx - pointe * math.cos(angle + e), by - pointe * math.sin(angle + e))]
-                   for e in (-0.5, 0.5)]
+        gauche, droite = ((bx - pointe * math.cos(angle + e), by - pointe * math.sin(angle + e)) for e in (-0.5, 0.5))
+        traits.append(_droites([gauche, (bx, by), droite]))
     return traits
 
 
@@ -52,6 +69,6 @@ def tracer_formes(formes):
             raise ValueError(f"point hors de l'écran : {x / ECHELLE:.0f}, {y / ECHELLE:.0f}")
         if x < BOUTON and y < BOUTON:
             raise ValueError("le coin en haut à gauche est réservé au bouton du menu")
-    if sum(math.dist(a, b) for t in traits for a, b in zip(t, t[1:])) > LONGUEUR_MAX:
+    if sum(math.ceil(math.dist(a, b) / PAS_MAX) for t in traits for a, b in zip(t, t[1:])) > POSITIONS_MAX:
         raise ValueError("dessin trop long : le découper en plusieurs appels")
     return traits

@@ -1,3 +1,4 @@
+import math
 import io
 import json
 import struct
@@ -241,6 +242,14 @@ class Dessin(unittest.TestCase):
         points = [p for t in dessin.tracer_formes([{"forme": "rectangle", "points": [[100, 200], [300, 260]]}]) for p in t]
         self.assertEqual((min(points), max(points)), ((200, 400), (600, 520)))
 
+    def test_rectangle_d_un_seul_trait_lent_aux_coins(self):
+        trait, = dessin.tracer_formes([{"forme": "rectangle", "points": [[100, 200], [300, 260]]}])
+        for coin in [(600, 400), (600, 520), (200, 520)]:
+            k = trait.index(coin)
+            self.assertLess(math.dist(trait[k - 1], coin), 1)
+            self.assertLess(math.dist(coin, trait[k + 1]), 1)
+        self.assertGreater(max(map(math.dist, trait, trait[1:])), 4)
+
     def test_refuse_hors_ecran_bouton_et_trop_long(self):
         for points in ([[100, 100], [800, 100]], [[10, 10], [200, 200]], [[100, 100], [600, 900]] * 60):
             with self.assertRaises(ValueError):
@@ -261,7 +270,8 @@ class Dessin(unittest.TestCase):
             d.vu = page_avec((600, 700))
             with self.assertRaisesRegex(tablette.ErreurTablette, "stylo"):        # gomme : un seul trait d'essai
                 d.dessiner(formes + [{"forme": "ligne", "points": [[100, 320], [200, 320]]}])
-            self.assertEqual(tracer.call_args[0][0], [[(200, 200), (400, 200)]])
+            essai, = tracer.call_args[0][0]
+            self.assertEqual((essai[0], essai[-1]), ((200, 200), (400, 200)))
             with self.assertRaisesRegex(tablette.ErreurTablette, "zone vide"):
                 d.dessiner([{"forme": "ligne", "points": [[100, 320], [200, 320]]}])
             tracer.reset_mock()
