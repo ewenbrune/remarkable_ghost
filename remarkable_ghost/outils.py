@@ -40,6 +40,13 @@ def lire_page(d):
     return (f"Écran : « {nom} »." if nom else "Écran : aucun document ouvert."), image
 
 
+QUESTION = ("Question ou suggestion écrite sur la feuille de questions, déjà effacée de l'écran ; le carnet n'a pas changé. "
+            "Y répondre par bulle :")
+QUESTION_PERDUE = ("La feuille de questions a disparu avant la fin, sans doute parce que la page a bougé. Ce que l'utilisateur y a "
+                   "écrit est resté sur le calque du haut de cette page : lui dire, par bulle, de le supprimer dans le menu "
+                   "des calques. Écran actuel :")
+
+
 @outil("Attend que l'utilisateur écrive puis s'arrête, et renvoie l'image de l'écran. Ignore ce qu'il écrit tant que le mode "
        "assistant est en veille. Si rien n'arrive, le dit : on peut "
        "rappeler l'outil.", lecture=True,
@@ -48,6 +55,9 @@ def lire_page(d):
                 "description": "Secondes sans changement avant de considérer le message terminé."})
 def attendre_message(d, delai=120, silence=2.5):
     image = d.attendre(min(int(delai), 600), float(silence))
+    if question := d.prendre_question():
+        image, perdue = question
+        return QUESTION_PERDUE if perdue else QUESTION, image
     if image:
         return "Nouveau message :", image
     return ("Rien de nouveau pour l'instant." if d.assistant else

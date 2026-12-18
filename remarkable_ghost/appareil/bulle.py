@@ -8,19 +8,16 @@ gestes depuis le PC prenait dix fois plus de temps.
 L'image réellement affichée est aussi en mémoire : on la lit pour contrôler, et recommencer s'il manque un bout.
 """
 import gzip
-import hashlib
-import os
 import subprocess
 import time
 from contextlib import suppress
-from pathlib import Path
 
 from ..geometrie import HAUTEUR, LARGEUR
 from ..image.encre import NOIR
 from . import ecran, vue
-from .connexion import CACHE, ErreurTablette, commande_ssh, executer
+from .connexion import ErreurTablette, commande_ssh, executer
+from .programme import installer
 
-SOURCE = Path(__file__).parent.parent / "tablette" / "bulle.go"
 # Image affichée : 2 octets par pixel, le premier allant de 0 (noir) à 30 (blanc), tournée d'un quart de tour.
 PAS, OCTETS_AFFICHES, MILIEU = 1880, 1404 * 1880 * 2, 15
 ESSAIS = 3
@@ -28,19 +25,20 @@ PARFAIT, PASSABLE = 0.001, 0.01             # parts de pixels faux
 _affichee = None                            # adresse de l'image affichée
 
 
-def montrer(bulle, coin, precedente=None) -> tuple:
+def montrer(bulle, coin, precedente=None, couvrir=False) -> tuple:
     """Affiche la bulle, son coin en haut à gauche à `coin` ; renvoie sa zone (x0, y0, x1, y1) en pixels d'écran.
 
-    `precedente` est la zone d'une bulle encore affichée, que celle-ci remplace.
+    `precedente` est la zone d'une bulle encore affichée, que celle-ci remplace. Avec `couvrir`, le stylet
+    n'écrit qu'une fois l'affichage fini, 4 secondes : sinon les premiers traits faits sur la bulle seraient cachés.
     """
-    programme = _installer()
+    programme = installer()
     zone = *coin, coin[0] + bulle.largeur, coin[1] + bulle.hauteur
     if _affichee is None:
         _trouver_affichage(programme, ecran.capturer())
     try:
-        for essai in range(1, ESSAIS + 1):
-            _redessiner(programme, "afficher", bulle, zone, precedente or ())
-            if part_fausse(bulle, zone) <= (PARFAIT if essai < ESSAIS else PASSABLE):
+        for essai in range(1, ESSAIS + 1):      # une grande bulle garde souvent quelques points du quadrillage
+            _redessiner(programme, "couvrir" if couvrir else "afficher", bulle, zone, precedente or ())
+            if part_fausse(bulle, zone) <= (PARFAIT if essai < ESSAIS and not couvrir else PASSABLE):
                 return zone
             _trouver_affichage(programme, ecran.capturer())     # elle change si l'interface a redémarré
         raise ErreurTablette("la bulle ne s'affiche pas entièrement : elle a été effacée. Utiliser repondre")
@@ -49,9 +47,9 @@ def montrer(bulle, coin, precedente=None) -> tuple:
         raise
 
 
-def effacer(bulle, zone) -> bool:
-    """Fait redessiner la page, si cette bulle y est encore ; dit si c'est fait."""
-    if _redessiner(_installer(), "effacer", bulle, zone) == "absente":
+def effacer(bulle, zone, forcer=False) -> bool:
+    """Fait redessiner la page, si cette bulle y est encore ou si `forcer` ; dit si c'est fait."""
+    if _redessiner(installer(), "forcer" if forcer else "effacer", bulle, zone) == "absente":
         return False
     time.sleep(vue.INDICATEURS)
     return True
@@ -72,31 +70,6 @@ def part_fausse(bulle, zone) -> float:
 
 
 # --- Programme de la tablette
-
-def _installer() -> str:
-    """Compile le programme si besoin, le copie dans /tmp, vidé à chaque redémarrage ; renvoie son chemin."""
-    empreinte = hashlib.sha256(SOURCE.read_bytes()).hexdigest()[:12]
-    local, distant = CACHE.parent / f"bulle-{empreinte}", f"/tmp/ghost-bulle-{empreinte}"
-    if not local.exists():
-        local.parent.mkdir(parents=True, exist_ok=True)
-        provisoire = local.with_suffix(".tmp")
-        try:
-            r = subprocess.run(["go", "build", "-trimpath", "-ldflags=-s -w", "-o", str(provisoire), str(SOURCE)],
-                               env={**os.environ, "GOOS": "linux", "GOARCH": "arm", "GOARM": "7", "CGO_ENABLED": "0"},
-                               stdin=subprocess.DEVNULL, capture_output=True)
-        except FileNotFoundError:
-            raise ErreurTablette("les bulles demandent Go sur le PC, pour compiler leur petit programme. "
-                                 "Utiliser repondre") from None
-        if r.returncode:
-            raise ErreurTablette(f"programme des bulles impossible à compiler : {r.stderr.decode(errors='replace')[-300:]}")
-        provisoire.replace(local)
-    if executer(f"[ -x {distant} ] && echo oui; true").strip() != b"oui":
-        copie = f"gunzip > {distant}.tmp && chmod 700 {distant}.tmp && mv {distant}.tmp {distant}"
-        r = subprocess.run(commande_ssh() + [copie], input=gzip.compress(local.read_bytes()), capture_output=True)
-        if r.returncode:
-            raise ErreurTablette("impossible de copier le programme des bulles sur la tablette. Utiliser repondre")
-    return distant
-
 
 def _redessiner(programme, ordre, bulle, zone, precedente=()) -> str:
     """Lance `ordre` sur la tablette et attend la fin ; renvoie sa réponse, « fait … » ou « absente »."""

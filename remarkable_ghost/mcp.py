@@ -15,8 +15,10 @@ INSTRUCTIONS = """Ces outils permettent de discuter avec l'utilisateur sur sa re
 Boucle : repondre avec `attendre` = 300, qui écrit puis renvoie l'image du message suivant ; lis-la et
 rappelle aussitôt repondre. attendre_message sert au premier message, ou si rien n'est arrivé.
 Mode assistant : il est en veille au départ. L'utilisateur l'active, puis l'arrête, par un glissement à trois doigts
-qu'il confirme. En veille, ce qu'il écrit n'est pas pour toi et les outils d'attente ne le renvoient pas : rappelle
+vers le haut ou le côté, qu'il confirme. En veille, ce qu'il écrit n'est pas pour toi et les outils d'attente ne le renvoient pas : rappelle
 attendre_message avec `delai` = 600, sans rien écrire ni commenter, jusqu'à ce qu'un message arrive.
+Trois doigts vers le bas ouvrent une feuille où il écrit une question sans toucher à son carnet, même en veille :
+attendre_message la renvoie. Réponds-y par bulle, puis reprends où vous en étiez.
 Pour commencer une discussion, appelle directement attendre_message et dis dans la conversation de faire ce geste.
 Ensuite, l'utilisateur attend devant sa tablette : réponds vite, sans commenter entre deux appels.
 Les images montrent l'écran réel, texte imprimé compris : sers-t'en pour parler du passage affiché.
@@ -57,13 +59,13 @@ class Serveur:
             self.envoyer(ident, error={"code": -32603, "message": f"{type(e).__name__} : {e}"})
 
     def veiller(self):
-        """Entre deux outils, réagit à la croix d'une bulle et au geste du mode assistant. Sinon, attendre s'en charge."""
+        """Entre deux outils, réagit aux boutons d'une bulle et aux gestes à trois doigts. Sinon, attendre s'en charge."""
         while True:
             time.sleep(0.2)
             if self.verrou_tablette.acquire(blocking=False):
                 try:
                     self.dialogue.fermer_si_demande()
-                    self.dialogue.basculer_si_demande()
+                    self.dialogue.suivre_geste()
                 except (ErreurTablette, OSError):
                     time.sleep(1)           # tablette en veille ou hors de portée : le prochain outil le dira
                 finally:
@@ -108,7 +110,9 @@ def main() -> None:
                 continue
             if isinstance(m, dict):
                 serveur.traiter(m)
-    with serveur.verrou_tablette:           # fin de la session : rendre sa vue et son outil à l'utilisateur
+    with serveur.verrou_tablette:           # fin de la session : rendre sa vue, son calque et son outil à l'utilisateur
+        if serveur.dialogue.feuille:
+            serveur.dialogue.fermer_feuille(envoyer=False)
         serveur.dialogue.rendre_vue()
         serveur.dialogue.rendre_outil()
 

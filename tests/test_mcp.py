@@ -33,7 +33,7 @@ class Mcp(unittest.TestCase):
 
     def test_ferme_la_bulle_entre_deux_outils(self):
         serveur, appels = mcp.Serveur(io.StringIO()), []
-        with patch.object(serveur.dialogue, "basculer_si_demande", lambda: appels.append(serveur.verrou_tablette.locked())), \
+        with patch.object(serveur.dialogue, "suivre_geste", lambda: appels.append(serveur.verrou_tablette.locked())), \
                 patch.object(mcp.time, "sleep", side_effect=[None, None, SystemExit]), self.assertRaises(SystemExit):
             serveur.veiller()
         self.assertEqual((appels, serveur.verrou_tablette.locked()), ([True, True], False))

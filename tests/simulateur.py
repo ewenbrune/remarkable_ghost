@@ -99,6 +99,10 @@ class TabletteSimulee:
             self.carre(g, 56 + 19 * math.cos(k / 14), 56 + 19 * math.sin(k / 14), 1)
         if self.zoom:
             self.dessiner_etiquette(g)
+        if self.surimpression:              # la barre et les menus s'ouvrent par-dessus
+            dessin, (x0, y0, x1, y1) = self.surimpression
+            for k, y in enumerate(range(y0, y1)):
+                g[y * LARGEUR + x0:y * LARGEUR + x1] = dessin.gris[k * dessin.largeur:(k + 1) * dessin.largeur]
         if self.ouverte:
             for y in range(112, HAUTEUR):
                 g[y * LARGEUR:y * LARGEUR + 112] = b"\xff" * 112
@@ -121,10 +125,6 @@ class TabletteSimulee:
             if self.genre != 2:
                 self.carre(g, *selection.CASES_EPAISSEURS[self.reglages[self.genre][0]], 55)
             self.carre(g, *self.cases()[self.reglages[self.genre][1]], 55)
-        if self.surimpression:
-            dessin, (x0, y0, x1, y1) = self.surimpression
-            for k, y in enumerate(range(y0, y1)):
-                g[y * LARGEUR + x0:y * LARGEUR + x1] = dessin.gris[k * dessin.largeur:(k + 1) * dessin.largeur]
         return bytes(g)
 
     def redessiner(self, programme, ordre, dessin, zone, precedente=()):
@@ -132,7 +132,7 @@ class TabletteSimulee:
         if ordre == "effacer" and self.surimpression != (dessin, zone):
             return "absente"
         self.surimpression = None
-        if ordre == "afficher":
+        if ordre in ("afficher", "couvrir"):
             if self.bulles_ratees:
                 self.bulles_ratees -= 1
                 dessin = dessin._replace(gris=dessin.gris[:len(dessin.gris) // 2] + b"\xff" * (len(dessin.gris) // 2))
@@ -228,9 +228,14 @@ class TabletteSimulee:
                     self.bouton = nom
         elif appui and self.menu_calques:
             ligne = int(y - calques.HAUT - self.decalage) // calques.LIGNE
-            assert 200 < x < 400, "hors du nom : œil, flèches ou corbeille"
+            corbeille = abs(x - calques.CORBEILLE) < 5
+            assert 200 < x < 400 or corbeille, "hors du nom : œil, flèches ou corbeille"
             self.noter()
-            if ligne < len(self.calques):
+            if corbeille:
+                assert len(self.calques) > 1 and ligne < len(self.calques)
+                del self.calques[ligne]
+                self.actif = 0
+            elif ligne < len(self.calques):
                 self.actif = ligne
             else:
                 assert ligne == len(self.calques) + 1
@@ -270,7 +275,7 @@ def brancher(test, bouton="stylo", pdf=False):
     t, d = TabletteSimulee(bouton, pdf), Dialogue(Ecoute())
     d.assistant = True
     for cible, nom, valeur in [(ecran, "capturer", t.capturer), (stylet, "envoyer", t.envoyer),
-                               (doigts, "envoyer", t.toucher), (bulle, "_installer", lambda: "programme"),
+                               (doigts, "envoyer", t.toucher), (bulle, "installer", lambda: "programme"),
                                (bulle, "_redessiner", t.redessiner),
                                (bulle, "_trouver_affichage", lambda programme, gris: None),
                                (bulle, "_noirs_affiches", t.noirs_affiches),

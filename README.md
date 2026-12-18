@@ -57,7 +57,9 @@ Si Claude tourne sous Windows et l'outil dans WSL, la commande devient `wsl.exe`
 
 Demandez ensuite à Claude : « discutons sur la tablette ». Il se met en veille : il ne répond pas à ce que vous écrivez.
 
-**Mode assistant** : glissez trois doigts ensemble sur l'écran, dans n'importe quel sens, stylet éloigné. Une bulle demande de confirmer, avec V ou X. Claude répond alors à ce que vous écrivez, jusqu'à ce que vous refassiez le même geste. Ce que vous avez écrit avant l'activation n'est pas lu comme un message, mais reste visible à l'écran. La conversation doit rester ouverte, et Claude repart en veille au redémarrage de son client.
+**Mode assistant** : glissez trois doigts ensemble vers le haut ou sur le côté, stylet éloigné. Une bulle demande de confirmer, avec V ou X. Claude répond alors à ce que vous écrivez, jusqu'à ce que vous refassiez le même geste. Ce que vous avez écrit avant l'activation n'est pas lu comme un message, mais reste visible à l'écran. La conversation doit rester ouverte, et Claude repart en veille au redémarrage de son client.
+
+**Feuille de questions** : glissez trois doigts vers le bas. Une feuille blanche couvre la page en une dizaine de secondes : écrivez-y une question ou une suggestion, puis touchez V du doigt pour l'envoyer, ou X pour abandonner. Votre carnet ne change pas : ce que vous écrivez va sur un calque temporaire, supprimé aussitôt. Cela marche aussi quand l'assistant est en veille. Ne tournez pas la page avant d'avoir touché un bouton : la feuille disparaîtrait, et le calque resterait dans le carnet.
 
 Une fois le mode activé, laissez le carnet ouvert et levez le stylet après chaque message. Un message est lu environ 3 secondes après le dernier trait ; une flèche dans la marge montre alors que Claude prépare sa réponse.
 

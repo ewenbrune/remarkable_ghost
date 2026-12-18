@@ -29,7 +29,7 @@ class Suivi:
         self.dernier = 0.0
         self.cibles = {}            # nom -> zone (x0, y0, x1, y1) des boutons d'une bulle
         self.bouton = None          # dernier bouton touché du doigt
-        self.geste = False          # glissement à trois doigts, pas encore traité
+        self.geste = None           # glissement à trois doigts pas encore traité : « bas », ou « autre » sens
         self._trajets, self._debut = [], 0.0    # doigts levés depuis que le premier s'est posé
         self._seul, self._pose = False, 0.0     # un seul doigt sur l'écran, et depuis quelle heure
         self._y = self._pression = 0
@@ -81,7 +81,7 @@ class Suivi:
             arrivee = self._positions.get(self._case, (0, 0))
             if depart:
                 self._trajets.append((arrivee[0] - depart[0], arrivee[1] - depart[1]))
-                self.geste |= not self._departs and self._trois_doigts(heure)
+                self.geste = not self._departs and self._trois_doigts(heure) or self.geste
             if depart and max(abs(a - b) for a, b in zip(depart, arrivee)) > GLISSEMENT:
                 self.bas = None
             elif depart and self._seul and heure - self._pose <= APPUI:
@@ -92,11 +92,12 @@ class Suivi:
             self._positions.setdefault(self._case, [0, 0])[code - 53] = valeur
 
     def _trois_doigts(self, heure):
-        """Vrai si trois doigts, ni plus ni moins, viennent de glisser ensemble dans le même sens."""
+        """« bas » ou « autre » si trois doigts, ni plus ni moins, viennent de glisser ensemble dans le même sens."""
         distance, duree = TROIS_DOIGTS
         if len(self._trajets) != 3 or heure - self._debut > duree:
-            return False
-        return any(all(sens * t[axe] >= distance for t in self._trajets) for axe in (0, 1) for sens in (-1, 1))
+            return None
+        sens = [(axe, s) for axe in (0, 1) for s in (-1, 1) if all(s * t[axe] >= distance for t in self._trajets)]
+        return ("bas" if (1, -1) in sens else "autre") if sens else None      # l'axe vertical du capteur monte
 
     def message_fini(self, silence, heure):
         if not self.nouveau or self.contact:
@@ -168,9 +169,9 @@ class Ecoute:
             return id(self.suivi), self.suivi.traits
 
     def prendre_geste(self):
-        """Vrai une seule fois par glissement à trois doigts."""
+        """« bas » ou « autre », une seule fois par glissement à trois doigts ; sinon None."""
         with self.verrou:
-            geste, self.suivi.geste = self.suivi.geste, False
+            geste, self.suivi.geste = self.suivi.geste, None
             return geste
 
     def oublier_message(self):

@@ -6,13 +6,14 @@ from ..geometrie import HAUTEUR, LARGEUR
 from .alphabet import largeur, texte
 from .mise_en_page import couper
 
-LARGEURS, HAUTEUR_MAX = (690, 1254), 400    # la large tient dans la marge du haut ou du bas d'un livre
-GAUCHE, DROITE = 130, 1384                  # à droite de la barre d'outils
+LARGEURS, HAUTEUR_MAX = (690, 1200), 400    # la large tient dans la marge du haut ou du bas d'un livre
+GAUCHE, DROITE = 130, 1330                  # à droite de la barre d'outils, à gauche de la barre de défilement (x = 1348)
 HAUT, BAS = 120, 1860                       # sous les boutons du haut
 ECART = 40                                  # sous le dernier message
 BORD, MARGE = 4, 24
 CROIX, AUTOUR = 64, 20                      # case de la croix, en haut à droite, et tolérance pour viser un bouton du doigt
 BOUTON = 150, 80                            # boutons « V » et « X » d'une question
+FEUILLE, ENTETE = (DROITE - GAUCHE, BAS - HAUT), 128     # feuille de questions, et sa bande du haut avec les boutons
 TAILLES = [(40, 64, 4), (32, 52, 4), (26, 42, 3)]     # (hauteur des majuscules, interligne, épaisseur du trait)
 # Un carreau de 12 pixels caché coûte autant que 100 pixels d'éloignement, une taille plus petite autant que 300.
 CARREAU, PRIX_CACHE, PRIX_TAILLE = 12, 100, 300
@@ -48,14 +49,41 @@ def composer(message, largeur_bulle=LARGEURS[0], tailles=TAILLES, question=False
         for trait in texte(ligne, x, MARGE + corps + k * interligne, corps):
             _tracer(g, largeur_bulle, trait, epaisseur)
     cibles = _boutons(largeur_bulle, hauteur) if question else {"fermer": (largeur_bulle - CROIX, 2, largeur_bulle - 2, CROIX)}
+    _dessiner_boutons(g, largeur_bulle, cibles, 6 if question else 4)
+    return Bulle(bytes(g), largeur_bulle, hauteur, cibles)
+
+
+def feuille(titre) -> tuple[Bulle, tuple[int, int]]:
+    """(bulle, coin) : une feuille blanche sur presque tout l'écran, où l'utilisateur écrit une question.
+
+    Ses boutons sont en haut, loin de la main qui écrit.
+    """
+    l, h = FEUILLE
+    blanche, noire = b"\0" * BORD + b"\xff" * (l - 2 * BORD) + b"\0" * BORD, b"\0" * l
+    g = bytearray(noire * BORD + blanche * (h - 2 * BORD) + noire * BORD)
+    g[ENTETE * l:(ENTETE + BORD) * l] = noire * BORD
+    corps, _, epaisseur = TAILLES[0]
+    for trait in texte(titre, MARGE, (ENTETE + corps) // 2, corps):
+        _tracer(g, l, trait, epaisseur)
+    x1, y0 = l - MARGE, (ENTETE - BOUTON[1]) // 2
+    cibles = {nom: (x1 - d - BOUTON[0], y0, x1 - d, y0 + BOUTON[1]) for nom, d in (("oui", BOUTON[0] + 80), ("non", 0))}
+    _dessiner_boutons(g, l, cibles, 6)
+    return Bulle(bytes(g), l, h, cibles), (GAUCHE, HAUT)
+
+
+def entete(feuille, zone) -> tuple[Bulle, tuple[int, int, int, int]]:
+    """Bande du haut de la feuille et sa zone : l'utilisateur n'y écrit pas, elle dit si la feuille est encore affichée."""
+    return feuille._replace(gris=feuille.gris[:ENTETE * feuille.largeur], hauteur=ENTETE), (*zone[:3], zone[1] + ENTETE)
+
+
+def _dessiner_boutons(g, largeur_bulle, cibles, epaisseur):
     for nom, (x0, y0, x1, y1) in cibles.items():
         _tracer(g, largeur_bulle, [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)], 4)
         x, y, t = (x0 + x1) / 2, (y0 + y1) / 2, (y1 - y0) / 5
         coche = [[(x - 1.4 * t, y), (x - 0.4 * t, y + t), (x + 1.4 * t, y - 1.2 * t)]]
         croix = [[(x - t, y - t), (x + t, y + t)], [(x - t, y + t), (x + t, y - t)]]
         for trait in coche if nom == "oui" else croix:
-            _tracer(g, largeur_bulle, trait, 6 if question else 4)
-    return Bulle(bytes(g), largeur_bulle, hauteur, cibles)
+            _tracer(g, largeur_bulle, trait, epaisseur)
 
 
 def _boutons(largeur_bulle, hauteur) -> dict:

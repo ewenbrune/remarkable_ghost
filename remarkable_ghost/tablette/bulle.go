@@ -1,7 +1,9 @@
 // Programme de la tablette pour afficher une bulle par-dessus la page, ou l'effacer.
 //
 //	bulle chercher PID OCTETS            adresses possibles de l'image réellement affichée
+//	bulle capturer PID ADRESSE OCTETS    écran en niveaux de gris, un octet par pixel, compressé par gzip
 //	bulle afficher PID ADRESSE OCTETS X Y LARGEUR HAUTEUR [X0 Y0 X1 Y1]
+//	bulle couvrir  PID ADRESSE OCTETS X Y LARGEUR HAUTEUR     comme afficher, mais ne rend le stylet qu'à la fin
 //	bulle effacer  PID ADRESSE OCTETS X Y LARGEUR HAUTEUR
 //	bulle forcer   PID ADRESSE OCTETS X Y LARGEUR HAUTEUR     efface sans vérifier que la bulle est là
 //
@@ -56,6 +58,10 @@ const (
 	// rebondi en bas. Recopier jusqu'à ce redessin, et un peu après.
 	barreAvant, barreApres = 2200 * time.Millisecond, 300 * time.Millisecond
 	recopieMax             = 4500 * time.Millisecond
+
+	// Lignes recopiées par fil d'exécution. D'un seul tenant, une grande bulle est recopiée trop lentement : l'écran
+	// montre la page par endroits. Au plus 1024, limite du noyau. Deux cœurs : avec quatre fils, l'interface perd des gestes.
+	morceau = 900
 )
 
 func arret(v ...any) {
@@ -90,6 +96,26 @@ func estUnBloc(m *os.File, adresse, octets int64) bool {
 	}
 	t := int64(binary.LittleEndian.Uint32(b[4:]))
 	return t&7 == 2 && t > octets && t < octets+marge
+}
+
+// capturer envoie la composante la plus sombre de chaque pixel : quatre fois moins à compresser et à transmettre.
+func capturer() {
+	m, adresse, octets := memoire(), nombre(3), nombre(4)
+	if !estUnBloc(m, adresse, octets) {
+		arret("hors de l'image de l'écran")
+	}
+	g := make([]byte, octets)
+	if _, e := m.ReadAt(g, adresse+8); e != nil {
+		arret(e)
+	}
+	gris := make([]byte, octets/4)
+	for i := range gris {
+		p := g[4*i : 4*i+3 : 4*i+3]
+		gris[i] = min(p[0], p[1], p[2])
+	}
+	z, _ := gzip.NewWriterLevel(os.Stdout, gzip.BestSpeed)
+	z.Write(gris)
+	z.Close()
 }
 
 func chercher() {
@@ -329,7 +355,7 @@ type copie struct {
 	redessinee  atomic.Int64 // dernière fois que l'interface a redessiné sous la bulle, en ms
 }
 
-// recopier écrit la bulle en boucle dans l'image de l'interface, jusqu'à ce que `fin` soit vrai.
+// recopier écrit un morceau de bulle en boucle dans l'image de l'interface, jusqu'à ce que `fin` soit vrai.
 func (c *copie) recopier(pid, debut int64, gris []byte, largeur int) {
 	type zoneMemoire struct{ base, octets uintptr }
 	pixels := make([]byte, 0, 4*len(gris))
@@ -422,8 +448,11 @@ func redessiner(ordre string) {
 	}
 	rendre := reserver()
 	var c copie
-	if ordre == "afficher" {
-		go c.recopier(pid, adresse+8+int64(y*largeurEcran+x)*4, gris, l)
+	affiche := ordre == "afficher" || ordre == "couvrir"
+	if affiche {
+		for haut := 0; haut < h; haut += morceau {
+			go c.recopier(pid, adresse+8+int64((y+haut)*largeurEcran+x)*4, gris[haut*l:min(h, haut+morceau)*l], l)
+		}
 	}
 	contact := int32(60000 + time.Now().UnixMilli()%4000)
 	var dernier time.Time
@@ -440,16 +469,21 @@ func redessiner(ordre string) {
 			lire()
 		}, len(points) < 30)
 	})
-	rendre()
+	if ordre == "couvrir" { // sinon, la recopie cacherait ses premiers traits
+		defer rendre()
+	} else {
+		rendre()
+	}
 	switch {
 	case c.erreur.Load():
+		rendre()
 		arret("écriture refusée")
 	case sur:
 		fmt.Println("fait", d)
 	default:
 		fmt.Println("fait ?")
 	}
-	if ordre == "afficher" {
+	if affiche {
 		ferme := make(chan bool)
 		go func() { io.Copy(io.Discard, entree); close(ferme) }()
 		for attente := true; attente; {
@@ -470,7 +504,9 @@ func main() {
 	switch ordre := strings.Join(os.Args[1:min(2, len(os.Args))], ""); ordre {
 	case "chercher":
 		chercher()
-	case "afficher", "effacer", "forcer":
+	case "capturer":
+		capturer()
+	case "afficher", "couvrir", "effacer", "forcer":
 		redessiner(ordre)
 	default:
 		arret("commande inconnue")

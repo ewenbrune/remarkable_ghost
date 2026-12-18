@@ -5,7 +5,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from remarkable_ghost.appareil import bulle, ecran, vue
+from remarkable_ghost.appareil import bulle, ecran, programme, vue
 from remarkable_ghost.appareil.connexion import ErreurTablette
 from remarkable_ghost.trace.bulle import composer
 
@@ -13,7 +13,7 @@ from remarkable_ghost.trace.bulle import composer
 class ProgrammeGo(unittest.TestCase):
     @unittest.skipUnless(shutil.which("go"), "Go n'est pas installé")
     def test_gestes_et_mesures(self):
-        r = subprocess.run(["go", "test", "bulle.go", "bulle_test.go"], cwd=bulle.SOURCE.parent, capture_output=True, text=True)
+        r = subprocess.run(["go", "test", "bulle.go", "bulle_test.go"], cwd=programme.SOURCE.parent, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 

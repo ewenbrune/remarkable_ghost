@@ -3,6 +3,7 @@ import unittest
 from functools import partial
 from unittest.mock import patch
 
+from remarkable_ghost import outils
 from remarkable_ghost.appareil import bulle, calques, documents, stylet
 from remarkable_ghost.appareil.connexion import ErreurTablette
 from remarkable_ghost.appareil.stylet import images_trait
@@ -370,7 +371,7 @@ class BulleParDessus(unittest.TestCase):
         d.montrer_bulle("Encore !")
         self.assertEqual(t.surimpression[1][:2], (x, y))                # la précédente ne compte pas comme de l'encre
         d.montrer_bulle("Ici !", centre=[690, 930])
-        self.assertEqual(t.surimpression[1][2:], (1384, 1860))     # ramenée dans l'écran
+        self.assertEqual(t.surimpression[1][2:], (1330, 1860))     # ramenée dans l'écran
 
     def test_n_efface_rien_si_l_utilisateur_a_tourne_la_page(self):
         t, d = brancher(self)
@@ -430,12 +431,12 @@ class BulleParDessus(unittest.TestCase):
             ecrire(d.ecoute.suivi, [(200, 500), (240, 560)])
             self.assertIsNone(d.attendre(0, 0))                         # en veille
             for reponse, actif in (("non", False), (None, False), ("oui", True)):
-                glisser_a(d.ecoute.suivi, 3, 0, 400)
+                glisser_a(d.ecoute.suivi, 3, 0, -400)
                 self.assertIsNone(d.attendre(0, 0))                     # écrit avant l'activation
                 self.assertEqual(d.assistant, actif)
             ecrire(d.ecoute.suivi, [(200, 700), (240, 760)])
             self.assertIsNotNone(d.attendre(0, 0))
-            glisser_a(d.ecoute.suivi, 3, 0, 400)
+            glisser_a(d.ecoute.suivi, 3, 0, -400)
             d.attendre(0, 0)
             ecrire(d.ecoute.suivi, [(200, 900), (240, 960)])
             self.assertIsNone(d.attendre(0, 0))
@@ -459,6 +460,80 @@ class BulleParDessus(unittest.TestCase):
         with patch.object(d.ecoute, "prendre_message", lambda silence: True):
             self.assertTrue(d.attendre(5))
         self.assertEqual(t.historique, [])
+
+
+class FeuilleDeQuestions(unittest.TestCase):
+    def ouvrir(self):
+        t, d = brancher(self)
+        d.assistant = False                                     # marche aussi en veille
+        t.carre(t.page, 700, 900, 60)
+        page = t.capturer()
+        glisser_a(d.ecoute.suivi, 3, 0, 400)
+        self.assertIsNone(d.attendre(0, 0))
+        self.assertEqual((len(t.calques), t.actif), (2, 0))
+        self.assertLess(t.capturer()[500 * LARGEUR:1800 * LARGEUR].count(0), 20000)      # la page est couverte
+        ecrire(d.ecoute.suivi, [(400, 700), (600, 800)])
+        t.carre(t.page, 500, 750, 20)
+        return t, d, page
+
+    def toucher(self, d, nom):
+        x0, y0, x1, y1 = d.ecoute.suivi.cibles[nom]
+        toucher(d.ecoute.suivi, (x0 + x1) // 2, (y0 + y1) // 2)
+
+    def test_envoie_la_question_sans_rien_laisser(self):
+        t, d, page = self.ouvrir()
+        self.assertIsNone(d.attendre(0, 0))                     # il n'a pas encore touché V
+        with self.assertRaisesRegex(ErreurTablette, "feuille de questions"):
+            d.repondre("Oui")
+        self.toucher(d, "oui")
+        texte, image = outils.attendre_message(d, 5)
+        self.assertEqual((texte, image[:4]), (outils.QUESTION, b"\x89PNG"))
+        self.assertEqual((t.capturer(), len(t.calques), d.feuille, d.bulle), (page, 1, None, None))
+        self.assertIn("veille", outils.attendre_message(d, 0)[0])       # une seule fois
+
+    def test_abandonne(self):
+        t, d, page = self.ouvrir()
+        self.toucher(d, "non")
+        self.assertIsNone(d.attendre(0, 0))
+        self.assertIsNone(d.prendre_question())
+        self.assertEqual((t.capturer(), len(t.calques)), (page, 1))
+
+    def test_ne_supprime_rien_si_la_page_a_bouge(self):
+        t, d, _ = self.ouvrir()
+        t.surimpression = None
+        with patch("remarkable_ghost.dialogue.time.monotonic", lambda: d._controle + 1):
+            d.fermer_si_demande()
+        self.assertEqual((len(t.calques), d.feuille, d.prendre_question()[1]), (2, None, True))
+
+    def test_ne_jette_que_le_calque_temporaire(self):
+        t, d, _ = self.ouvrir()
+        t.actif = 1                                             # l'utilisateur a changé de calque
+        self.toucher(d, "oui")
+        with self.assertRaisesRegex(ErreurTablette, "pas été supprimé"):
+            d.fermer_si_demande()
+        self.assertEqual(len(t.calques), 2)
+
+    def test_rend_le_calque_si_la_page_n_est_plus_la_meme(self):
+        t, d, _ = self.ouvrir()
+        t.calques[1][:] = b"\xff" * len(t.page)
+        self.toucher(d, "oui")
+        with self.assertRaisesRegex(ErreurTablette, "annulée"):
+            d.fermer_si_demande()
+        self.assertEqual(len(t.calques), 2)
+
+    def test_revient_au_calque_de_l_utilisateur(self):
+        t, d = brancher(self)
+        t.calques.append(bytearray(b"\xff" * len(t.page)))
+        t.actif = 1
+        d.ouvrir_feuille()
+        d.fermer_feuille(envoyer=False)
+        self.assertEqual((len(t.calques), t.actif), (2, 1))
+
+    def test_jette_le_calque_si_la_feuille_ne_s_affiche_pas(self):
+        t, d = brancher(self)
+        with patch.object(bulle, "montrer", side_effect=ErreurTablette("non")):
+            d.ouvrir_feuille()
+        self.assertEqual((len(t.calques), d.feuille, d.bulle), (1, None, None))
 
 
 class AnnulerAuLasso(unittest.TestCase):

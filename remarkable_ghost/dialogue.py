@@ -6,7 +6,7 @@ l'écran tel qu'il est, texte imprimé compris. Règle commune : vérifier avant
 import time
 from contextlib import contextmanager
 
-from .appareil import bulle, documents, ecran, selection, stylet, vue
+from .appareil import bulle, calques, documents, ecran, selection, stylet, vue
 from .appareil.barre import BarreOuverte, actif
 from .appareil.calques import Calques
 from .appareil.connexion import ErreurTablette
@@ -17,11 +17,12 @@ from .image.encre import (PAGE, aplat_efface, assombri, boite, descente_entre, e
                           pixels_effaces, touche_encre)
 from .image.png import miniature
 from .trace import mise_en_page
-from .trace.bulle import autour, choisir, cibles_a_l_ecran, composer
+from .trace.bulle import autour, choisir, cibles_a_l_ecran, composer, entete, feuille
 from .trace.formes import balayage, contour, tracer_formes
 
 CONTROLE = 5                                # secondes entre deux vérifications qu'une question est encore affichée
 CONFIRMATION = 30                           # secondes pour confirmer le mode assistant
+TITRE = "Ta question, puis V"               # en haut de la feuille de questions
 
 
 class Dialogue:
@@ -34,6 +35,9 @@ class Dialogue:
         self.avant_zoom = None              # (capture, bas) avant notre zoom, sinon None
         self.assistant = False              # en veille, ce que l'utilisateur écrit n'est pas pour nous
         self.bulle = None                   # (bulle, zone, capture d'avant) affichée, sinon None
+        self.feuille = None                 # calque temporaire de la feuille de questions ouverte, sinon None
+        self.question = None                # (image, feuille perdue ?) écrite sur la feuille, pas encore donnée à Claude
+        self._controle = 0.0                # prochaine vérification que la feuille est encore affichée
 
     # --- Lire
 
@@ -49,6 +53,8 @@ class Dialogue:
 
         Une flèche dans la marge lui montre aussitôt que son message est lu, sauf s'il répond à une bulle :
         on ne veut alors rien écrire dans son document.
+
+        S'arrête aussi dès qu'une question est prête, même en veille : la donner avec `prendre_question`.
         """
         self.rendre_vue()
         self.rendre_outil()
@@ -56,9 +62,11 @@ class Dialogue:
         while True:
             self.ecoute.demarrer()
             self.fermer_si_demande()
-            self.basculer_si_demande()
+            self.suivre_geste()
+            if self.question:
+                return None
             # Sans document ouvert, ce sont des appuis dans la liste des documents.
-            if self.assistant and self.ecoute.prendre_message(silence) and documents.un_document_est_affiche():
+            if self.assistant and not self.feuille and self.ecoute.prendre_message(silence) and documents.un_document_est_affiche():
                 gris = ecran.capturer()
                 if not sans_trace:
                     self._signaler(gris)
@@ -144,10 +152,14 @@ class Dialogue:
         self.ranger_bulle()
         return nom, reponse, self._montrer(ecran.capturer()) if reponse == "message" else None
 
-    def basculer_si_demande(self):
-        """Après un glissement à trois doigts, active ou arrête le mode assistant si l'utilisateur le confirme."""
-        if not self.ecoute.prendre_geste():
-            return
+    def suivre_geste(self):
+        """Trois doigts vers le bas ouvrent la feuille de questions ; dans un autre sens, ils changent le mode assistant."""
+        geste = self.ecoute.prendre_geste()
+        if geste and not self.feuille:
+            self.ouvrir_feuille() if geste == "bas" else self._basculer()
+
+    def _basculer(self):
+        """Active ou arrête le mode assistant, si l'utilisateur le confirme."""
         question = "Arrêter l'assistant ?" if self.assistant else "Activer l'assistant ?"
         try:
             _, reponse, _ = self.demander(question, CONFIRMATION)
@@ -157,6 +169,64 @@ class Dialogue:
             self.assistant = not self.assistant
         self.ecoute.oublier_message()       # écrit avant l'activation, ou à la place d'un bouton
         self.ecoute.prendre_geste()         # refait pendant la question
+
+    # --- Feuille de questions
+
+    def ouvrir_feuille(self):
+        """Couvre la page d'une feuille blanche : ce que l'utilisateur y écrit va sur un calque temporaire, jeté ensuite."""
+        temporaire = None
+        try:
+            self._preparer(None)
+            self.rendre_vue()
+            self.rendre_outil()
+            avant = ecran.capturer()
+            self.historique.actions.clear()     # les changements de calque fausseraient le compte des annulations
+            temporaire = calques.creer_temporaire()
+            dessin, coin = feuille(TITRE)
+            self.ecoute.viser(cibles_a_l_ecran(dessin, coin))
+            self.bulle = dessin, bulle.montrer(dessin, coin, couvrir=True), avant
+            self.feuille, self._controle = temporaire, time.monotonic() + CONTROLE
+        except ErreurTablette:              # aucun document ouvert, ou stylet resté près de l'écran : geste à refaire
+            self.bulle = None
+            self.ecoute.viser({})
+            if temporaire:
+                calques.jeter(temporaire)
+
+    def prendre_question(self):
+        """(image, feuille perdue ?) de la question écrite sur la feuille, une seule fois ; sinon None."""
+        question, self.question = self.question, None
+        return question
+
+    def fermer_feuille(self, envoyer):
+        """Jette la feuille et son calque, après avoir gardé l'image de la question si `envoyer`."""
+        self.ecoute.attendre_stylet_leve()
+        dessin, zone, avant = self.bulle
+        gris = ecran.capturer()
+        visible = bulle.presente(gris, *entete(dessin, zone))
+        temporaire, self.feuille, self.bulle = self.feuille, None, None
+        self.ecoute.viser({})
+        self.ecoute.oublier_message()       # écrit sur la feuille, pas dans le document
+        self.ecoute.bas = None
+        if not visible:                     # peut-être une autre page : ne rien y supprimer
+            self.question = miniature(gris), True
+            return
+        if envoyer:
+            self.question = miniature(gris), False
+        calques.jeter(temporaire)
+        bulle.effacer(dessin, zone, forcer=True)
+        apres = ecran.capturer()
+        if page_changee(avant, apres) and descente_entre(avant, apres) is None:
+            with BarreOuverte() as barre:
+                barre.annuler(1)
+            raise ErreurTablette("la page n'est plus la même après la feuille de questions : suppression du calque annulée. "
+                                 "Regarder avec lire_page et prévenir l'utilisateur")
+
+    def _feuille_perdue(self):
+        """Vrai si la feuille n'est plus affichée, par exemple parce que l'utilisateur a tourné la page."""
+        if self.ecoute.stylet_proche or time.monotonic() < self._controle:
+            return False
+        self._controle = time.monotonic() + CONTROLE
+        return not bulle.presente(ecran.capturer(), *entete(*self.bulle[:2]))
 
     def ranger_bulle(self):
         """Efface la bulle si elle est encore là : elle fausserait les captures, et cache peut-être du texte."""
@@ -169,10 +239,13 @@ class Dialogue:
         self.ecoute.viser({})
 
     def fermer_si_demande(self):
-        """Range la bulle si l'utilisateur a touché un de ses boutons."""
+        """Range la bulle, ou la feuille de questions, si l'utilisateur a touché un de ses boutons."""
         if self.bulle is not None:
             self.ecoute.demarrer()          # sans écoute, la croix ne répondrait plus
-            if self.ecoute.bouton:
+            if self.feuille:
+                if self.ecoute.bouton or self._feuille_perdue():
+                    self.fermer_feuille(envoyer=self.ecoute.bouton == "oui")
+            elif self.ecoute.bouton:
                 self.ranger_bulle()
 
     def _sans_bulle(self, gris, dessous):
@@ -403,6 +476,9 @@ class Dialogue:
 
     def _preparer(self, carnet, garder_bulle=False):
         """Vérifie que le bon document est à l'écran et le stylet levé ; renvoie le document."""
+        if self.feuille:
+            raise ErreurTablette("l'utilisateur écrit sur la feuille de questions : rien n'a été fait. Rappeler "
+                                 "attendre_message, qui renverra sa question")
         self.ecoute.demarrer()
         doc = documents.trouver(carnet)
         documents.exiger_affiche(doc)

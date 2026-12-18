@@ -9,10 +9,12 @@ import struct
 
 from ..geometrie import HAUTEUR, LARGEUR
 from .connexion import ErreurTablette, executer
+from .programme import SansProgramme, installer
 
 PAGE = 4096
 OCTETS = LARGEUR * HAUTEUR * 4
 _adresse = None
+_programme = None                           # chemin du programme de la tablette ; « » s'il ne peut pas servir
 
 
 def memoire(adresse: int, octets: int) -> bytes:
@@ -50,11 +52,29 @@ def capturer() -> bytes:
     for _ in range(2):
         if _adresse is None:
             _adresse = _chercher()
+        if gris := _capturer_vite():
+            return gris
         donnees = memoire(_adresse, OCTETS + 8)
         if _est_un_ecran(_taille_bloc(donnees)) and len(donnees) >= OCTETS + 8:
             return _gris(donnees[8:OCTETS + 8])     # après l'en-tête de 8 octets
         _adresse = None                             # l'interface a redémarré ou déplacé son image
     raise ErreurTablette("capture de l'écran impossible")
+
+
+def _capturer_vite() -> bytes | None:
+    """Capture réduite en gris par le programme de la tablette : 0,28 s au lieu de 0,66. None s'il n'a pas réussi."""
+    global _programme
+    try:
+        if _programme is None:
+            _programme = installer()
+        if _programme:
+            gris = gzip.decompress(executer(f"{_programme} capturer $(pidof xochitl | cut -d' ' -f1) {_adresse} {OCTETS}"))
+            return gris if len(gris) == LARGEUR * HAUTEUR else None
+    except SansProgramme:
+        _programme = ""
+    except (ErreurTablette, OSError, EOFError):
+        _programme = None                   # la tablette a pu redémarrer, ce qui vide /tmp : réinstaller la prochaine fois
+    return None
 
 
 def adresse() -> int:

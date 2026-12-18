@@ -1,4 +1,5 @@
 """Documents, stylet, écoute, capture et choix d'outil, sans la tablette."""
+import gzip
 import os
 import struct
 import subprocess
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 from remarkable_ghost.appareil import connexion, documents, doigts, ecoute, ecran, selection, stylet, vue
 from remarkable_ghost.appareil.connexion import ErreurTablette
+from remarkable_ghost.appareil.programme import SansProgramme
 from remarkable_ghost.appareil.stylet import images_trait
 from remarkable_ghost.geometrie import HAUTEUR, LARGEUR
 
@@ -101,10 +103,10 @@ class EcouteDirecte(unittest.TestCase):
         for geste in ((1, 400, 0), (2, 0, 400), (4, 400, 0), (3, 50, 0), (3, 400, 0, 5)):
             glisser_a(s, *geste)
             self.assertFalse(s.geste, geste)
-        for sens in ((400, 30), (-400, 0), (0, 400), (30, -400)):
-            s.geste = False
+        for sens, nom in (((400, 30), "autre"), ((-400, 0), "autre"), ((0, 400), "bas"), ((30, -400), "autre")):
+            s.geste = None
             glisser_a(s, 3, *sens)
-            self.assertTrue(s.geste, sens)
+            self.assertEqual(s.geste, nom, sens)
 
 
 class Ecran(unittest.TestCase):
@@ -114,10 +116,25 @@ class Ecran(unittest.TestCase):
         petit = (entete(8192) + bytes(8184))
         image = entete(octets + 4096) + b"\x01\x02\x03\x04" * (LARGEUR * HAUTEUR) + bytes(4088)
         memoire = petit + image
-        with patch.object(ecran, "_adresse", None), \
+        with patch.object(ecran, "_adresse", None), patch.object(ecran, "_programme", ""), \
                 patch.object(ecran, "executer", return_value=b"10000-20000 rw-s 0 /dev/fb0\n20000-2000000 rw-p 0\n"), \
                 patch.object(ecran, "memoire", lambda a, n: memoire[a - 0x20000:a - 0x20000 + n]):
             self.assertEqual(ecran.capturer(), b"\x01" * (LARGEUR * HAUTEUR))
+
+    def test_capture_rapide_et_secours(self):
+        gris, lente = b"\x07" * (LARGEUR * HAUTEUR), struct.pack("<II", 0, ecran.OCTETS + 4096 | 2) + bytes(ecran.OCTETS)
+        with patch.object(ecran, "_adresse", 1), patch.object(ecran, "_programme", None), \
+                patch.object(ecran, "memoire", lambda a, n: lente), patch.object(ecran, "installer") as installer, \
+                patch.object(ecran, "executer", return_value=gzip.compress(gris)) as executer:
+            installer.return_value = "programme"
+            self.assertEqual(ecran.capturer(), gris)
+            executer.side_effect = ErreurTablette("tablette redémarrée")
+            self.assertEqual(ecran.capturer()[:3], bytes(3))
+            self.assertIsNone(ecran._programme)                 # sera réinstallé
+            installer.side_effect = SansProgramme("Go absent")
+            for _ in range(2):
+                self.assertEqual(ecran.capturer()[:3], bytes(3))
+            self.assertEqual(installer.call_count, 2)           # n'insiste pas
 
 
 class ChoixDOutil(unittest.TestCase):

@@ -3,7 +3,8 @@
 Notre calque est celui qui ne contient que nos traits : y gommer ne peut pas toucher l'écriture de
 l'utilisateur. On le retrouve dans le fichier de la page ; s'il n'existe pas, on le crée.
 
-Chaque ligne du menu a une corbeille à droite : on ne touche que les noms.
+Chaque ligne du menu a une corbeille à droite : on ne touche que les noms. Seule exception, voulue par l'utilisateur :
+le calque temporaire de la feuille de questions, que `jeter` supprime après avoir vérifié que c'est bien lui.
 """
 import time
 from contextlib import contextmanager
@@ -19,6 +20,7 @@ from .connexion import ErreurTablette
 HAUT, LIGNE = 672, 112                      # haut du menu dans un carnet, hauteur d'une ligne
 BORDS = (113, 834)                          # traits verticaux du cadre
 NOM, FOND, FLECHE = 260, 128, 492           # colonnes : nom du calque, fond de la ligne, flèche « monter »
+CORBEILLE = 780                             # sans confirmation ; « annuler » rend le calque
 OEIL = range(140, 200)
 ENREGISTREMENT = 20                         # secondes, au plus, avant que la page soit dans son fichier
 
@@ -68,6 +70,34 @@ def _activer(barre, ligne):
         barre.toucher((NOM, HAUT + decalage(barre.gris) + LIGNE // 2 + ligne * LIGNE), lambda g: (m := lire_menu(g)) and m.actif == ligne)
 
 
+def _ajouter(barre, depart) -> int:
+    """Crée un calque, actif aussitôt ; renvoie sa ligne. Il décale ceux qui sont dessous."""
+    barre.toucher((NOM, depart.nouveau), lambda g: (m := lire_menu(g)) and m.nombre == depart.nombre + 1)
+    return lire_menu(barre.gris).actif
+
+
+class Temporaire(NamedTuple):
+    nombre: int                             # calques de la page, celui-ci compris
+    ligne: int
+    retour: int                             # ligne du calque de l'utilisateur, une fois celui-ci jeté
+
+
+def creer_temporaire() -> Temporaire:
+    """Crée un calque et y laisse l'utilisateur, jusqu'à `jeter`."""
+    with menu_ouvert() as (barre, depart):
+        return Temporaire(depart.nombre + 1, _ajouter(barre, depart), depart.actif)
+
+
+def jeter(temporaire) -> None:
+    """Supprime le calque temporaire et tout ce qu'il contient, puis revient à celui de l'utilisateur."""
+    with menu_ouvert() as (barre, menu):
+        if (menu.nombre, menu.actif) != temporaire[:2]:
+            raise ErreurTablette("le calque temporaire n'est plus celui qui est choisi : il n'a pas été supprimé")
+        barre.toucher((CORBEILLE, HAUT + decalage(barre.gris) + LIGNE // 2 + menu.actif * LIGNE),
+                      lambda g: (m := lire_menu(g)) and m.nombre == temporaire.nombre - 1)
+        _activer(barre, temporaire.retour)
+
+
 def defaire_changement(depart: Menu) -> None:
     """Annule l'arrivée sur notre calque, sauf si c'est déjà fait : l'annulation suivante serait à l'utilisateur."""
     with menu_ouvert() as (_, menu):
@@ -104,10 +134,7 @@ class Calques:
                 if ligne is None and not creer:
                     raise ErreurTablette("tu n'as pas de calque sur cette page. Rien n'a été fait")
                 if ligne is None:
-                    # Le nouveau calque devient actif aussitôt ; il décale ceux qui sont dessous.
-                    barre.toucher((NOM, depart.nouveau),
-                                  lambda g: (m := lire_menu(g)) and m.nombre == depart.nombre + 1)
-                    ligne = lire_menu(barre.gris).actif
+                    ligne = _ajouter(barre, depart)
                     retour = depart.actif + (ligne <= depart.actif)
                 else:
                     retour = depart.actif

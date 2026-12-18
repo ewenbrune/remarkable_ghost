@@ -24,10 +24,10 @@ Les imports vont seulement de haut en bas ; `tests/test_architecture.py` le vér
 | `mcp.py`, `cli.py` | Entrées : protocole MCP, ligne de commande |
 | `outils.py` | Outils MCP : description, schéma et appel de chacun, au même endroit |
 | `dialogue.py`, `historique.py` | Conversation : enchaîne vérification, action et contrôle ; annulation |
-| `appareil/` | Seule couche qui parle à la tablette : `connexion` (SSH), `documents`, `stylet`, `ecoute`, `ecran` (capture), `barre` (boutons), `selection` (choix du stylo), `calques`, `doigts` (gestes), `vue` (défilement et zoom), `bulle` (message par-dessus la page) |
+| `appareil/` | Seule couche qui parle à la tablette : `connexion` (SSH), `documents`, `stylet`, `ecoute`, `ecran` (capture), `barre` (boutons), `selection` (choix du stylo), `calques`, `doigts` (gestes), `programme` (installe celui de `tablette/`), `vue` (défilement et zoom), `bulle` (message par-dessus la page) |
 | `trace/` | Calcul pur, texte et formes vers des traits : `alphabet`, `formes`, `mise_en_page`, `bulle` |
 | `image/` | Calcul pur : `encre` (analyse des captures), `page_rm` (fichiers `.rm`), `png` |
-| `tablette/` | Programme Go qui tourne sur la tablette, pour les bulles |
+| `tablette/` | Programme Go qui tourne sur la tablette, pour les captures et les bulles |
 | `geometrie.py` | Dimensions et zones de l'écran |
 
 - **Trait** : liste de points `(x, y)` en pixels d'écran, 1404 × 1872. Seuls les arguments de `dessiner` et `gommer` sont en pixels de l'image réduite de moitié ; `trace/formes.py` convertit.
@@ -42,7 +42,7 @@ La tablette contient les vrais carnets de quelqu'un.
 2. Après : contrôler à l'écran. Avec la gomme sélectionnée, un trait simulé **efface** ; d'où le premier trait dans une zone vide.
 3. Dans la barre d'outils, un seul appui puis un contrôle. Ne jamais toucher « Erase all strokes ».
 4. N'annuler que nos propres traits, et rendre à l'utilisateur l'outil et le calque qu'il avait.
-   Dans le menu des calques, ne toucher que les noms : chaque ligne a une corbeille.
+   Dans le menu des calques, ne toucher que les noms : chaque ligne a une corbeille. Seule exception, acceptée par l'utilisateur : `calques.jeter`, pour le calque temporaire de la feuille de questions.
 5. Pour un essai réel, prévenir l'utilisateur, vérifier que la page est vide, puis la remettre en état.
 6. En mémoire, n'écrire que des pixels, dans l'image dont on vient de vérifier l'en-tête. Ne pas injecter de code dans `xochitl`.
 7. Dépôt public : ne jamais y mettre carnet, capture, sauvegarde, clé, nom de document ou chemin personnel. Les essais vont dans `sorties/`, ignoré par Git.
@@ -55,7 +55,7 @@ Mesuré avec la version 3.29 ; à revérifier après une mise à jour.
 - **Nos traits** ont une pression constante (`stylet.PRESSION`) : c'est ainsi que `ecoute.Suivi` les distingue de ceux de l'utilisateur. Ne pas la faire varier.
 - **Coins** : à pleine vitesse, la tablette les déforme. `trace/formes.py` ralentit près d'eux.
 - **Fichiers `.rm`** : enregistrés toutes les 10 secondes environ, trop lent pour discuter. D'où la capture et l'écoute directe.
-- **Capture** : lue dans la mémoire de `xochitl`, dans la zone qui suit `/dev/fb0`. Elle contient de vraies couleurs ; on garde la composante la plus sombre, sinon le jaune est invisible.
+- **Capture** : lue dans la mémoire de `xochitl`, dans la zone qui suit `/dev/fb0`. Elle contient de vraies couleurs ; on garde la composante la plus sombre, sinon le jaune est invisible. Le programme Go la réduit en gris avant de la compresser : 0,28 seconde au lieu de 0,66. Sans Go sur le PC, l'ancienne méthode sert de secours.
 - **Barre d'outils** : le bouton actif est sur fond noir. Les positions sont dans `barre.py` et `selection.py`.
 - **Bout gomme** (`stylet.GOMME`) : efface sur environ 29 pixels de chaque côté, davantage pour un trait large comme le surligneur ; d'où le contrôle de toute la page. Marche sans ouvrir la barre et quel que soit le réglage de la gomme. Il n'est reconnu qu'après 0,5 s de survol. Le lasso, lui, passe par la barre.
 - **Boutons latéraux** du stylet (331, 332) : ignorés. Aucun moyen connu de changer de stylo sans la barre.
@@ -74,7 +74,9 @@ Mesuré avec la version 3.29 ; à revérifier après une mise à jour.
 - **Piloter l'écran directement** : écarté. `xochitl` fabrique lui-même les impulsions de la dalle, par `/dev/fb0`. Aucun déclencheur externe connu ; `rm2fb` injecte du code, et remplacer le pilote (`waved`, `swtcon`) risquerait d'abîmer la dalle.
 - **Stylet proche** : l'interface ignore alors les doigts, donc aussi nos glissements. Pour qu'un stylet qui s'approche ne gêne pas une bulle, `bulle.go` annonce que le stylet est parti puis réserve le périphérique (`EVIOCGRAB`, 0,05 seconde, puis presque une seconde avant que les doigts répondent ; rendu dès la fin des gestes, ou si le programme s'arrête). Après un survol simulé, toujours envoyer un état « stylet parti ».
 - **Boutons des bulles** : l'interface ne sait pas qu'ils existent. `ecoute.Suivi` reconnaît un appui bref d'un seul doigt, stylet éloigné ; sinon c'est la paume. Un premier essai, avec un survol du stylet d'une seconde, marchait mais était moins naturel.
-- **Trois doigts** : glisser trois doigts, dans les quatre sens, ne fait rien dans l'interface. C'est donc notre geste pour le mode assistant (`Dialogue.assistant`), en veille au départ : `attendre` ignore alors ce que l'utilisateur écrit.
+- **Barre de défilement** : vers x = 1348. Les bulles s'arrêtent avant (`trace.bulle.DROITE`), sinon son redessin les abîme.
+- **Feuille de questions** : une bulle presque aussi grande que l'écran (`Dialogue.ouvrir_feuille`). Son encre va sur un calque temporaire, jeté par sa corbeille : sans confirmation, moins d'une seconde. La recopie d'une si grande image perd la course contre l'affichage, par carreaux ; à deux fils (`morceau`), il reste 0,03 à 0,3 % de pixels faux. Le stylet n'est rendu qu'à la fin de la recopie, qui cacherait sinon les premiers traits. Si la feuille n'est plus affichée, ne rien supprimer : c'est peut-être une autre page.
+- **Trois doigts** : glisser trois doigts, dans les quatre sens, ne fait rien dans l'interface. Vers le bas, c'est notre geste pour la feuille de questions ; dans les autres sens, pour le mode assistant (`Dialogue.assistant`), en veille au départ : `attendre` ignore alors ce que l'utilisateur écrit.
 - **BusyBox** : pas de `head -n` ; utiliser `sed -n 1p` ou `tail -n`.
 
 ## Style
