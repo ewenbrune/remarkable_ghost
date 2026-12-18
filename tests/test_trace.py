@@ -108,9 +108,11 @@ class Bulle(unittest.TestCase):
         for b in (petite, grande):
             self.assertEqual(len(b.gris), b.largeur * b.hauteur)
             self.assertLessEqual(b.hauteur, bulle.HAUTEUR_MAX)
-            for y in range(bulle.BORD, b.hauteur - bulle.BORD):         # rien ne touche le bord
+            for y in range(bulle.CROIX + bulle.BORD, b.hauteur - bulle.BORD):         # rien ne touche le bord
                 ligne = b.gris[y * b.largeur:(y + 1) * b.largeur]
                 self.assertEqual(set(ligne[bulle.BORD:12] + ligne[-12:-bulle.BORD]), {255})
+        croix = [[b.gris[(y + 1) * b.largeur - bulle.CROIX:(y + 1) * b.largeur] for y in range(bulle.CROIX)] for b in (petite, grande)]
+        self.assertEqual(*croix)                                        # le texte ne la touche pas
         with self.assertRaisesRegex(ValueError, "trop long"):
             bulle.composer("une phrase assez longue pour prendre " * 20)
 

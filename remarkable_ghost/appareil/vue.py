@@ -5,7 +5,7 @@ Zoomée ou réduite, la page porte une étiquette en haut au milieu (« 2.0x »)
 import time
 
 from ..geometrie import HAUTEUR, LARGEUR
-from ..image.encre import identiques, petite_descente
+from ..image.encre import descente_entre, identiques, petite_descente
 from . import doigts, ecran
 from .connexion import ErreurTablette
 
@@ -57,6 +57,16 @@ def ecarter(page) -> int:
     glisser(-PETIT)                         # elle a buté en bas : passer par l'autre côté
     time.sleep(REPOS)
     return PETIT - fait
+
+
+def remettre(page) -> None:
+    """Contrôle que la page est revenue comme sur cette capture, et rattrape un petit glissement perdu."""
+    for _ in range(2):
+        descente = descente_entre(page, ecran.capturer())
+        if not descente or abs(descente) > 2 * PETIT:       # en place, ou l'utilisateur a changé de page
+            return
+        time.sleep(REPOS)
+        glisser(-descente)
 
 
 def zoomer(facteur, centre) -> None:

@@ -11,6 +11,7 @@ GAUCHE, DROITE = 130, 1384                  # à droite de la barre d'outils
 HAUT, BAS = 120, 1860                       # sous les boutons du haut
 ECART = 40                                  # sous le dernier message
 BORD, MARGE = 4, 24
+CROIX, AUTOUR = 64, 12                      # case de la croix, en haut à droite, et tolérance pour la viser
 TAILLES = [(40, 64, 4), (32, 52, 4), (26, 42, 3)]     # (hauteur des majuscules, interligne, épaisseur du trait)
 # Un carreau de 12 pixels caché coûte autant que 100 pixels d'éloignement, une taille plus petite autant que 300.
 CARREAU, PRIX_CACHE, PRIX_TAILLE = 12, 100, 300
@@ -24,21 +25,33 @@ class Bulle(NamedTuple):
 
 def composer(message, largeur_bulle=LARGEURS[0], tailles=TAILLES) -> Bulle:
     """Bulle aussi haute que son texte, dans la plus grande taille qui convient."""
+    place = largeur_bulle - CROIX - 2 * MARGE           # le texte reste à gauche de la croix
     for corps, interligne, epaisseur in tailles:
-        lignes = couper(message, corps, largeur_bulle - 2 * MARGE)
+        lignes = couper(message, corps, place)
         hauteur = 2 * MARGE + corps + (len(lignes) - 1) * interligne + corps // 3
         if hauteur <= HAUTEUR_MAX:
             break
     else:
-        raise ValueError(f"message trop long pour une bulle : {len(lignes)} lignes, 8 au plus d'environ 33 caractères")
+        raise ValueError(f"message trop long pour une bulle : {len(lignes)} lignes, 8 au plus d'environ 30 caractères")
     blanche = b"\0" * BORD + b"\xff" * (largeur_bulle - 2 * BORD) + b"\0" * BORD
     noire = b"\0" * largeur_bulle
     g = bytearray(noire * BORD + blanche * (hauteur - 2 * BORD) + noire * BORD)
     for k, ligne in enumerate(lignes):
-        x = (largeur_bulle - largeur(ligne, corps)) / 2 if len(lignes) == 1 else MARGE
+        x = MARGE + ((place - largeur(ligne, corps)) / 2 if len(lignes) == 1 else 0)
         for trait in texte(ligne, x, MARGE + corps + k * interligne, corps):
             _tracer(g, largeur_bulle, trait, epaisseur)
+    bord, droite, haut, bas = largeur_bulle - CROIX, largeur_bulle - 20, 20, CROIX - 20
+    gauche = bord + 20
+    for trait in ([(gauche, haut), (droite, bas)], [(gauche, bas), (droite, haut)],
+                  [(bord, 2), (bord, CROIX), (largeur_bulle - 2, CROIX)]):
+        _tracer(g, largeur_bulle, trait, 4)
     return Bulle(bytes(g), largeur_bulle, hauteur)
+
+
+def zone_croix(bulle, coin) -> tuple[int, int, int, int]:
+    """Zone à survoler pour fermer la bulle dont voici le coin en haut à gauche."""
+    droite, y = coin[0] + bulle.largeur, coin[1]
+    return droite - CROIX - AUTOUR, y - AUTOUR, droite + AUTOUR, y + CROIX + AUTOUR
 
 
 def choisir(message, gris, bas=None) -> tuple[Bulle, tuple[int, int]]:

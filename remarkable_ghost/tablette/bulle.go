@@ -2,12 +2,14 @@
 //
 //	bulle chercher PID OCTETS                  adresses possibles de l'image réellement affichée
 //	bulle recopier PID ADRESSE OCTETS DEBUT PAS LARGEUR MS   recopie l'entrée standard, ligne par ligne, en boucle
+//	bulle reserver STYLET                     l'interface ne voit plus le stylet, jusqu'à la fin de l'entrée standard
 //
 // Compilé sur le PC par appareil/bulle.py, sans rien d'autre que la bibliothèque standard.
 package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -24,7 +26,10 @@ const (
 	page          = 4096
 	marge         = 4 * page // une zone d'image dépasse un peu la taille demandée
 	dureeMax      = 5000     // ms : la boucle s'arrête toujours seule
-	processWritev = 377      // numéro de l'appel système process_vm_writev sur ARM
+	reserveMax    = 10 * time.Second
+	evIocGrab     = 0x40044590
+	evIocGKey     = 0x80604518 // 96 octets : un bit par touche enfoncée
+	processWritev = 377        // numéro de l'appel système process_vm_writev sur ARM
 )
 
 func arret(v ...any) {
@@ -113,12 +118,63 @@ func recopier() {
 	runtime.KeepAlive(pixels)
 }
 
+// lever fait croire que le stylet a quitté l'écran. Son pilote l'annonce à nouveau dès qu'il bouge.
+func lever(stylet *os.File) {
+	var b bytes.Buffer
+	for _, e := range [][2]uint16{{1, 330}, {1, 320}, {1, 321}, {0, 0}} { // contact, pointe, gomme, fin d'état
+		binary.Write(&b, binary.LittleEndian, struct {
+			S, U uint32
+			G, C uint16
+			V    int32
+		}{G: e[0], C: e[1]})
+	}
+	stylet.Write(b.Bytes())
+}
+
+// reserver : stylet proche, l'interface ignore les doigts. On le lui cache donc, le temps d'un geste.
+func reserver() {
+	if len(os.Args) < 3 {
+		arret("argument manquant")
+	}
+	stylet, e := os.OpenFile(os.Args[2], os.O_RDWR, 0)
+	if e != nil {
+		arret(e)
+	}
+	for essai := 0; ; essai++ {
+		lever(stylet)
+		if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, stylet.Fd(), evIocGrab, 1); e != 0 {
+			arret("stylet déjà réservé", e)
+		}
+		var touches [96]byte // si le pilote a annoncé le stylet entre les deux, l'interface l'a vu revenir
+		syscall.Syscall(syscall.SYS_IOCTL, stylet.Fd(), evIocGKey, uintptr(unsafe.Pointer(&touches[0])))
+		if touches[320/8]&3 == 0 {
+			break
+		}
+		syscall.Syscall(syscall.SYS_IOCTL, stylet.Fd(), evIocGrab, 0)
+		if essai == 50 {
+			lever(stylet)
+			arret("stylet trop actif")
+		}
+	}
+	fmt.Println("pret")
+	fini := make(chan bool, 1)
+	go func() { io.Copy(io.Discard, os.Stdin); fini <- true }()
+	select {
+	case <-fini:
+	case <-time.After(reserveMax):
+	}
+	syscall.Syscall(syscall.SYS_IOCTL, stylet.Fd(), evIocGrab, 0)
+	lever(stylet)
+}
+
 func main() {
 	switch {
 	case len(os.Args) > 1 && os.Args[1] == "chercher":
 		chercher()
 	case len(os.Args) > 1 && os.Args[1] == "recopier":
 		recopier()
+	case len(os.Args) > 1 && os.Args[1] == "reserver":
+		reserver()
 	default:
 		arret("commande inconnue")
 	}

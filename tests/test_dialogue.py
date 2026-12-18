@@ -1,4 +1,6 @@
 """Conversation complète sur la tablette simulée."""
+import struct
+import time
 import unittest
 from functools import partial
 from unittest.mock import patch
@@ -389,9 +391,47 @@ class BulleParDessus(unittest.TestCase):
         t, d = brancher(self)
         d.montrer_bulle("Bonjour !")
         t.surimpression = None
-        with patch.object(bulle, "effacer", lambda: self.fail("inutile")):
+        with patch.object(bulle.vue, "glisser", lambda distance: self.fail("inutile")):
             d.repondre("Oui")
         self.assertIsNone(d.bulle)
+
+    def test_la_croix_ferme_la_bulle(self):
+        t, d = brancher(self)
+        t.carre(t.page, 400, 1000, 30)
+        page = t.capturer()
+        d.montrer_bulle("Bonjour !")
+        x, y = t.surimpression[1][2] - 30, t.surimpression[1][1] + 30
+        t.survole, maintenant = True, time.monotonic()
+
+        def survoler(x, il_y_a):
+            for evenement in struct.iter_unpack("<8xHHi", b"".join(stylet.survol(x, y, 2))):
+                d.ecoute.suivi.stylet(*evenement, maintenant - il_y_a)
+
+        for ailleurs, il_y_a in ((x - 300, 5), (x, 0.3)):               # à côté, puis pas assez longtemps
+            survoler(ailleurs, il_y_a)
+            d.fermer_si_demande()
+            self.assertIsNotNone(t.surimpression)
+        survoler(x - 300, 3)
+        survoler(x, 2)
+        with patch.object(d.ecoute, "prendre_message", lambda silence: d.bulle is None):
+            self.assertTrue(d.attendre(5))
+        self.assertEqual((t.capturer(), t.historique, d.ecoute.suivi.cible), (page, [], None))      # ni bulle, ni flèche
+
+    def test_rattrape_un_glissement_perdu_en_effacant(self):
+        t, d = brancher(self)
+        t.carre(t.page, 400, 1000, 30)
+        d.deplacer_vue("descendre", 100)
+        page = t.capturer()
+        d.montrer_bulle("Bonjour !")
+        ecarter = bulle.vue.ecarter
+
+        def puis_perdre(capture):
+            retour, t.gestes_perdus = ecarter(capture), 1
+            return retour
+
+        with patch.object(bulle.vue, "ecarter", puis_perdre):
+            d.ranger_bulle()
+        self.assertEqual((t.capturer(), t.gestes_perdus), (page, 0))
 
     def test_pas_de_fleche_apres_une_bulle(self):
         t, d = brancher(self)

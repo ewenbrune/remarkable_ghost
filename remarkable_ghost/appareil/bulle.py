@@ -16,7 +16,7 @@ from pathlib import Path
 
 from ..geometrie import HAUTEUR, LARGEUR
 from ..image.encre import NOIR
-from . import ecran, vue
+from . import ecran, stylet, vue
 from .connexion import CACHE, ErreurTablette, commande_ssh, executer
 
 SOURCE = Path(__file__).parent.parent / "tablette" / "bulle.go"
@@ -46,10 +46,16 @@ def montrer(bulle, coin, page) -> tuple:
     raise ErreurTablette("la bulle ne s'affiche pas entièrement : elle a été effacée. Utiliser repondre")
 
 
-def effacer(page) -> None:
-    """Fait redessiner la page à la place de la bulle."""
-    vue.glisser(vue.ecarter(page))
+def effacer(page, bulle=None, zone=None) -> bool:
+    """Fait redessiner la page, à condition que cette bulle y soit encore si elle est donnée ; dit si c'est fait."""
+    with _stylet_reserve(_installer()):
+        gris = ecran.capturer()             # 0,9 s : juste après le départ du stylet, les doigts sont encore ignorés
+        if bulle and not presente(gris, bulle, zone):
+            return False
+        vue.glisser(vue.ecarter(page))
+        vue.remettre(page)
     time.sleep(vue.INDICATEURS)
+    return True
 
 
 def presente(gris, bulle, zone) -> bool:
@@ -109,6 +115,21 @@ def _recopie(programme, bulle, zone):
         yield
     finally:
         p.stdout.read()
+        p.stdout.close()
+        p.wait()
+
+
+@contextmanager
+def _stylet_reserve(programme):
+    """Cache le stylet à l'interface le temps du bloc : quand il survole l'écran, elle ignore les doigts."""
+    p = subprocess.Popen(commande_ssh() + [f"{programme} reserver {stylet.PERIPHERIQUE}"],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        if (reponse := p.stdout.readline().strip()) != b"pret":
+            raise ErreurTablette(f"stylet impossible à réserver ({reponse.decode(errors='replace')}), bulle toujours là")
+        yield
+    finally:
+        p.stdin.close()                     # le programme rend le stylet
         p.stdout.close()
         p.wait()
 

@@ -31,6 +31,13 @@ class Mcp(unittest.TestCase):
         with patch.object(dialogue.Dialogue, "lire", side_effect=ErreurTablette("non")):
             self.assertTrue(self.demander("tools/call", name="lire_page")["result"]["isError"])
 
+    def test_ferme_la_bulle_entre_deux_outils(self):
+        serveur, appels = mcp.Serveur(io.StringIO()), []
+        with patch.object(serveur.dialogue, "fermer_si_demande", lambda: appels.append(serveur.verrou_tablette.locked())), \
+                patch.object(mcp.time, "sleep", side_effect=[None, None, SystemExit]), self.assertRaises(SystemExit):
+            serveur.veiller()
+        self.assertEqual((appels, serveur.verrou_tablette.locked()), ([True, True], False))
+
     def test_arguments_et_schemas(self):
         with patch.object(dialogue.Dialogue, "repondre", return_value=("T", "dessous")) as repondre, \
                 patch.object(dialogue.Dialogue, "attendre", return_value=None) as attendre:

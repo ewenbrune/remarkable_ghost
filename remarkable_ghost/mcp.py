@@ -3,6 +3,7 @@ import base64
 import json
 import sys
 import threading
+import time
 
 from . import __version__
 from .appareil.connexion import ErreurTablette
@@ -50,6 +51,18 @@ class Serveur:
         except Exception as e:              # ne jamais laisser le client sans réponse
             self.envoyer(ident, error={"code": -32603, "message": f"{type(e).__name__} : {e}"})
 
+    def veiller(self):
+        """Entre deux outils, ferme la bulle quand l'utilisateur le demande. Pendant un outil, attendre s'en charge."""
+        while True:
+            time.sleep(0.2)
+            if self.verrou_tablette.acquire(blocking=False):
+                try:
+                    self.dialogue.fermer_si_demande()
+                except (ErreurTablette, OSError):
+                    time.sleep(1)           # tablette en veille ou hors de portée : le prochain outil le dira
+                finally:
+                    self.verrou_tablette.release()
+
     def traiter(self, m):
         ident, methode, params = m.get("id"), m.get("method"), m.get("params") or {}
         if ident is None or methode is None:
@@ -79,6 +92,7 @@ def main() -> None:
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
     serveur = Serveur()
+    threading.Thread(target=serveur.veiller, daemon=True).start()
     for ligne in sys.stdin:
         if ligne.strip():
             try:

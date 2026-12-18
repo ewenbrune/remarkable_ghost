@@ -17,7 +17,7 @@ from .image.encre import (PAGE, aplat_efface, assombri, boite, descente_entre, e
                           pixels_effaces, touche_encre)
 from .image.png import miniature
 from .trace import mise_en_page
-from .trace.bulle import autour, choisir, composer
+from .trace.bulle import autour, choisir, composer, zone_croix
 from .trace.formes import balayage, contour, tracer_formes
 
 
@@ -46,13 +46,14 @@ class Dialogue:
         """
         self.rendre_vue()
         self.rendre_outil()
-        fin = time.monotonic() + delai
+        fin, sans_trace = time.monotonic() + delai, self.bulle is not None
         while True:
             self.ecoute.demarrer()
+            self.fermer_si_demande()
             # Sans document ouvert, ce sont des appuis dans la liste des documents.
             if self.ecoute.prendre_message(silence) and documents.un_document_est_affiche():
                 gris = ecran.capturer()
-                if self.bulle is None:
+                if not sans_trace:
                     self._signaler(gris)
                 return self._montrer(gris)
             if time.monotonic() >= fin:
@@ -108,6 +109,7 @@ class Dialogue:
         else:
             dessin, coin = choisir(message, gris, self.ecoute.bas)
         self.bulle = dessin, bulle.montrer(dessin, coin, gris), gris
+        self.ecoute.viser(zone_croix(dessin, coin))
         apres = ecran.capturer()
         if page_changee(gris, self._sans_bulle(apres, gris)):
             self.ecoute.bas = None          # la page n'est pas revenue à la même hauteur
@@ -117,11 +119,18 @@ class Dialogue:
         """Efface la bulle si elle est encore là : elle fausserait les captures, et cache peut-être du texte."""
         if self.bulle is None:
             return
-        if bulle.presente(ecran.capturer(), *self.bulle[:2]):
-            bulle.effacer(self.bulle[2])
-            if self.vu is not None:         # la dernière image montrée à Claude reste juste, la bulle en moins
-                self.vu = self._sans_bulle(self.vu, ecran.capturer())
+        dessin, zone, page = self.bulle
+        if bulle.effacer(page, dessin, zone) and self.vu is not None:
+            self.vu = self._sans_bulle(self.vu, ecran.capturer())       # l'image vue par Claude reste juste
         self.bulle = None
+        self.ecoute.viser(None)
+
+    def fermer_si_demande(self):
+        """Range la bulle si l'utilisateur tient le stylet au-dessus de sa croix."""
+        if self.bulle is not None:
+            self.ecoute.demarrer()          # sans écoute, la croix ne répondrait plus
+            if self.ecoute.cible_survolee():
+                self.ranger_bulle()
 
     def _sans_bulle(self, gris, dessous):
         """Cette capture, avec ce que montre `dessous` à la place de la bulle."""
