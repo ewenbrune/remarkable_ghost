@@ -12,7 +12,7 @@ from remarkable_ghost.appareil.connexion import ErreurTablette
 from remarkable_ghost.appareil.stylet import images_trait
 from remarkable_ghost.geometrie import HAUTEUR, LARGEUR
 
-from .simulateur import ecrire, page_avec
+from .simulateur import ecrire, page_avec, toucher
 
 
 class Documents(unittest.TestCase):
@@ -81,6 +81,20 @@ class EcouteDirecte(unittest.TestCase):
         self.assertIsNone(s.bas)
         ecrire(s, [(100, 700), (150, 700)])
         self.assertAlmostEqual(s.bas, 700, delta=1)
+
+    def test_bouton_touche_du_doigt(self):
+        s = ecoute.Suivi()
+        s.cibles = {"oui": (200, 300, 400, 400), "non": (600, 300, 800, 400)}
+        toucher(s, 100, 350)                                    # à côté
+        toucher(s, 300, 350, duree=2)                           # main posée
+        toucher(s, 300, 350, doigts_poses=2)                    # défilement
+        toucher(s, 300, 350, vers=(700, 350))                   # glissement
+        s.stylet(1, 320, 1, 0)
+        toucher(s, 300, 350)                                    # paume de la main qui écrit
+        self.assertIsNone(s.bouton)
+        s.stylet(1, 320, 0, 0)
+        toucher(s, 650, 350)
+        self.assertEqual(s.bouton, "non")
 
 
 class Ecran(unittest.TestCase):

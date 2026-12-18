@@ -26,6 +26,18 @@ def ecrire(suivi, points, pression=900, heure=0.0):
             suivi.stylet(*struct.unpack_from("<HHi", image, k * 16 + 8), heure)
 
 
+
+def toucher(suivi, x, y, duree=0.1, doigts_poses=1, vers=None):
+    """L'utilisateur pose un ou plusieurs doigts, puis les lève, éventuellement ailleurs."""
+    for k in range(doigts_poses):
+        for e in ((3, 47, k), (3, 57, 5 + k), (3, 53, x + 200 * k), (3, 54, HAUTEUR - 1 - y), (0, 0, 0)):
+            suivi.doigt(*e, 10.0)
+    for k in range(doigts_poses):
+        arrivee = [(3, 53, vers[0]), (3, 54, HAUTEUR - 1 - vers[1]), (0, 0, 0)] if vers else []
+        for e in [(3, 47, k), *arrivee, (3, 57, -1), (0, 0, 0)]:
+            suivi.doigt(*e, 10.0 + duree)
+
+
 class TabletteSimulee:
     """Page, barre d'outils et annulation, pilotées par les évènements du stylet."""
 

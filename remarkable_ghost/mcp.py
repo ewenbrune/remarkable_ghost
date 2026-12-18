@@ -22,6 +22,7 @@ sur la tablette.
 Pour corriger un exercice ou annoter un livre, dessiner place des formes où tu veux ; mets alors
 `mon_calque` = true, pour que l'utilisateur puisse masquer tes notes. Pas pour discuter : c'est plus lent.
 bulle répond par-dessus la page sans rien y écrire : plus lent que repondre, mais préférable dans un PDF plein.
+demander y pose une question fermée et renvoie la réponse, oui ou non, donnée par deux boutons.
 Si tu te trompes, annuler retire ta dernière action. Ne gomme l'écriture de l'utilisateur que s'il le demande."""
 
 

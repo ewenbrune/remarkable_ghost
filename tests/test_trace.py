@@ -116,6 +116,16 @@ class Bulle(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "trop long"):
             bulle.composer("une phrase assez longue pour prendre " * 20)
 
+    def test_boutons_d_une_question(self):
+        b = bulle.composer("une phrase assez longue pour prendre " * 3, question=True)
+        self.assertLessEqual(b.hauteur, bulle.HAUTEUR_MAX)
+        oui, non = (bulle.cibles_a_l_ecran(b, (0, 0))[nom] for nom in ("oui", "non"))
+        self.assertLess(oui[2], non[0])                                 # jamais les deux à la fois
+        dessus = b.gris[(oui[1] - 2) * b.largeur + 8:(oui[1] - 1) * b.largeur - 8]
+        self.assertEqual(set(dessus), {255})                            # le texte s'arrête avant
+        with self.assertRaisesRegex(ValueError, "5 au plus"):
+            bulle.composer("une phrase assez longue pour prendre " * 8, question=True)
+
     def test_prefere_une_marge_vide_au_texte(self):
         page = page_avec(*((y, y + 20) for y in range(120, 1700, 40)))
         b, (x, y) = bulle.choisir("une phrase assez longue pour prendre " * 3, page, bas=400)

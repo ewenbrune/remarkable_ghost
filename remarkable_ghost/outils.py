@@ -68,7 +68,7 @@ def repondre(d, message, attendre=0, mon_calque=False, carnet=None):
 
 @outil("Affiche un court message dans une bulle, par-dessus la page et sans rien écrire dans le document. Elle se place "
        "dans l'endroit le plus vide, près du dernier message, et disparaît quand l'utilisateur tourne la page ou que tu agis "
-       "sur la page ; il peut aussi la fermer en tenant le stylet une seconde au-dessus de sa croix. À choisir dans un livre ou un PDF, où la place manque, ou si l'utilisateur ne veut pas de traces. Huit lignes "
+       "sur la page ; il peut aussi la fermer en touchant sa croix du doigt. À choisir dans un livre ou un PDF, où la place manque, ou si l'utilisateur ne veut pas de traces. Huit lignes "
        "d'environ 30 caractères au plus, mêmes caractères que repondre. Prend une dizaine de secondes. Avec `attendre`, renvoie ensuite "
        "l'image du message suivant.", requis=["message"],
        message={"type": "string", "description": "Texte ; les retours à la ligne sont conservés."},
@@ -84,6 +84,26 @@ def bulle(d, message, centre=None, attendre=0, carnet=None):
         return texte, image
     suite, image = attendre_message(d, attendre)
     return f"{texte} {suite}", image
+
+
+REPONSES = {"oui": "L'utilisateur a validé (bouton V).", "non": "L'utilisateur a refusé (bouton X).",
+            "message": "L'utilisateur a écrit au lieu de choisir un bouton. Son message :",
+            "partie": "Question fermée sans réponse : l'utilisateur a tourné ou déplacé la page. Ne pas supposer un accord.",
+            None: "Pas de réponse dans le délai, question effacée. Ne pas supposer un accord."}
+
+
+@outil("Pose une question fermée à l'utilisateur dans une bulle à deux boutons, V (oui) et X (non), à toucher du doigt, attend sa réponse et la "
+       "renvoie. N'écrit rien dans le document. La question doit se comprendre seule et avoir un sens clair pour oui et pour "
+       "non. Cinq lignes d'environ 30 caractères au plus, mêmes caractères que repondre. Pour une question ouverte, "
+       "utiliser bulle ou repondre.", requis=["question"],
+       question={"type": "string", "description": "Par exemple : « Je corrige aussi l'exercice 3 ? »"},
+       attendre={"type": "integer", "minimum": 10, "maximum": 600, "default": 120,
+                 "description": "Secondes d'attente de la réponse, après quoi la question s'efface."},
+       centre={**POINT, "description": "Facultatif, comme pour bulle."},
+       carnet=CARNET)
+def demander(d, question, attendre=120, centre=None, carnet=None):
+    _, reponse, image = d.demander(question, min(int(attendre), 600), centre, carnet)
+    return REPONSES[reponse], image
 
 
 @outil("Dessine au stylet sur la page affichée : entourer, souligner, relier, faire un schéma ou une courbe. " + REPERE

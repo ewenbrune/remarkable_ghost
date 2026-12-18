@@ -11,7 +11,8 @@ GAUCHE, DROITE = 130, 1384                  # à droite de la barre d'outils
 HAUT, BAS = 120, 1860                       # sous les boutons du haut
 ECART = 40                                  # sous le dernier message
 BORD, MARGE = 4, 24
-CROIX, AUTOUR = 64, 12                      # case de la croix, en haut à droite, et tolérance pour la viser
+CROIX, AUTOUR = 64, 20                      # case de la croix, en haut à droite, et tolérance pour viser un bouton du doigt
+BOUTON = 150, 80                            # boutons « V » et « X » d'une question
 TAILLES = [(40, 64, 4), (32, 52, 4), (26, 42, 3)]     # (hauteur des majuscules, interligne, épaisseur du trait)
 # Un carreau de 12 pixels caché coûte autant que 100 pixels d'éloignement, une taille plus petite autant que 300.
 CARREAU, PRIX_CACHE, PRIX_TAILLE = 12, 100, 300
@@ -21,18 +22,24 @@ class Bulle(NamedTuple):
     gris: bytes
     largeur: int
     hauteur: int
+    cibles: dict                            # nom du bouton -> (x0, y0, x1, y1) dans la bulle
 
 
-def composer(message, largeur_bulle=LARGEURS[0], tailles=TAILLES) -> Bulle:
-    """Bulle aussi haute que son texte, dans la plus grande taille qui convient."""
-    place = largeur_bulle - CROIX - 2 * MARGE           # le texte reste à gauche de la croix
+def composer(message, largeur_bulle=LARGEURS[0], tailles=TAILLES, question=False) -> Bulle:
+    """Bulle aussi haute que son texte, dans la plus grande taille qui convient.
+
+    Elle a une croix pour la fermer ou, pour une question, deux boutons sous le texte.
+    """
+    place = largeur_bulle - 2 * MARGE - (0 if question else CROIX)      # le texte reste à gauche de la croix
+    pied = BOUTON[1] + MARGE if question else 0
     for corps, interligne, epaisseur in tailles:
         lignes = couper(message, corps, place)
-        hauteur = 2 * MARGE + corps + (len(lignes) - 1) * interligne + corps // 3
+        hauteur = 2 * MARGE + corps + (len(lignes) - 1) * interligne + corps // 3 + pied
         if hauteur <= HAUTEUR_MAX:
             break
     else:
-        raise ValueError(f"message trop long pour une bulle : {len(lignes)} lignes, 8 au plus d'environ 30 caractères")
+        raise ValueError(f"message trop long pour une bulle : {len(lignes)} lignes, {5 if question else 8} au plus "
+                         "d'environ 30 caractères")
     blanche = b"\0" * BORD + b"\xff" * (largeur_bulle - 2 * BORD) + b"\0" * BORD
     noire = b"\0" * largeur_bulle
     g = bytearray(noire * BORD + blanche * (hauteur - 2 * BORD) + noire * BORD)
@@ -40,33 +47,44 @@ def composer(message, largeur_bulle=LARGEURS[0], tailles=TAILLES) -> Bulle:
         x = MARGE + ((place - largeur(ligne, corps)) / 2 if len(lignes) == 1 else 0)
         for trait in texte(ligne, x, MARGE + corps + k * interligne, corps):
             _tracer(g, largeur_bulle, trait, epaisseur)
-    bord, droite, haut, bas = largeur_bulle - CROIX, largeur_bulle - 20, 20, CROIX - 20
-    gauche = bord + 20
-    for trait in ([(gauche, haut), (droite, bas)], [(gauche, bas), (droite, haut)],
-                  [(bord, 2), (bord, CROIX), (largeur_bulle - 2, CROIX)]):
-        _tracer(g, largeur_bulle, trait, 4)
-    return Bulle(bytes(g), largeur_bulle, hauteur)
+    cibles = _boutons(largeur_bulle, hauteur) if question else {"fermer": (largeur_bulle - CROIX, 2, largeur_bulle - 2, CROIX)}
+    for nom, (x0, y0, x1, y1) in cibles.items():
+        _tracer(g, largeur_bulle, [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)], 4)
+        x, y, t = (x0 + x1) / 2, (y0 + y1) / 2, (y1 - y0) / 5
+        coche = [[(x - 1.4 * t, y), (x - 0.4 * t, y + t), (x + 1.4 * t, y - 1.2 * t)]]
+        croix = [[(x - t, y - t), (x + t, y + t)], [(x - t, y + t), (x + t, y - t)]]
+        for trait in coche if nom == "oui" else croix:
+            _tracer(g, largeur_bulle, trait, 6 if question else 4)
+    return Bulle(bytes(g), largeur_bulle, hauteur, cibles)
 
 
-def zone_croix(bulle, coin) -> tuple[int, int, int, int]:
-    """Zone à survoler pour fermer la bulle dont voici le coin en haut à gauche."""
-    droite, y = coin[0] + bulle.largeur, coin[1]
-    return droite - CROIX - AUTOUR, y - AUTOUR, droite + AUTOUR, y + CROIX + AUTOUR
+def _boutons(largeur_bulle, hauteur) -> dict:
+    """Écartés l'un de l'autre et des bords, pour que le doigt ne touche que le bon."""
+    l, h = BOUTON
+    y = hauteur - MARGE - h
+    return {nom: (x, y, x + l, y + h) for nom, x in (("oui", largeur_bulle // 2 - l - 60), ("non", largeur_bulle // 2 + 60))}
 
 
-def choisir(message, gris, bas=None) -> tuple[Bulle, tuple[int, int]]:
+def cibles_a_l_ecran(bulle, coin) -> dict:
+    """Zone à toucher pour chaque bouton de la bulle, dont voici le coin en haut à gauche."""
+    x, y = coin
+    return {nom: (x + x0 - AUTOUR, y + y0 - AUTOUR, x + x1 + AUTOUR, y + y1 + AUTOUR)
+            for nom, (x0, y0, x1, y1) in bulle.cibles.items()}
+
+
+def choisir(message, gris, bas=None, question=False) -> tuple[Bulle, tuple[int, int]]:
     """(bulle, coin en haut à gauche) : la forme et l'endroit qui cachent le moins, au plus près sous le dernier message."""
     cumul, choix = _encre_cumulee(gris), []
     for rang, taille in enumerate(TAILLES):
         for large in LARGEURS:
             try:
-                bulle = composer(message, large, [taille])
+                bulle = composer(message, large, [taille], question)
             except ValueError:
                 continue
             prix, coin = _placer(cumul, bulle, bas)
             choix.append((prix + rang * PRIX_TAILLE, len(choix), bulle, coin))
     if not choix:
-        composer(message)                   # trop long : le dit
+        composer(message, question=question)        # trop long : le dit
     return min(choix)[2:]
 
 

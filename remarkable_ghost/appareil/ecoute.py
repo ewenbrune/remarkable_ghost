@@ -4,14 +4,14 @@ import subprocess
 import threading
 import time
 
-from ..geometrie import HAUTEUR, LARGEUR
+from ..geometrie import HAUTEUR
 from . import doigts
-from .stylet import CAPTEUR_X, CAPTEUR_Y, EV_ABS, EV_KEY, EV_SYN, PERIPHERIQUE, PRESSION
+from .stylet import CAPTEUR_X, EV_ABS, EV_KEY, EV_SYN, PERIPHERIQUE, PRESSION
 from .connexion import ErreurTablette, commande_ssh, oublier_hote
 
 GLISSEMENT = 60         # au-delà, un doigt a sans doute fait défiler ou tourné la page
 
-SURVOL = 1.0            # secondes au-dessus de la croix d'une bulle pour la fermer
+APPUI = 1.0             # secondes : plus long, c'est une main posée et non un appui sur un bouton
 
 
 class Suivi:
@@ -26,15 +26,14 @@ class Suivi:
         self.bas = None             # bas du texte à l'écran ; None si la page a pu bouger
         self.proche = self.gomme = self.contact = False
         self.dernier = 0.0
-        self.cible = None           # zone de la croix d'une bulle
-        self._entree = None         # heure à laquelle le stylet est arrivé sur la cible
-        self._x = self._y = self._pression = 0
+        self.cibles = {}            # nom -> zone (x0, y0, x1, y1) des boutons d'une bulle
+        self.bouton = None          # dernier bouton touché du doigt
+        self._seul, self._pose = False, 0.0     # un seul doigt sur l'écran, et depuis quelle heure
+        self._y = self._pression = 0
         self._trait, self._pressions = [], set()
         self._case, self._positions, self._departs = 0, {}, {}
 
     def stylet(self, genre, code, valeur, heure):
-        if genre == EV_SYN:
-            self._survoler(heure)
         if genre == EV_KEY and code in (320, 321):
             self.proche = bool(valeur)
             if valeur:
@@ -43,8 +42,6 @@ class Suivi:
             self.contact = bool(valeur)
         elif genre == EV_ABS and code == 0:
             self._y = (1 - valeur / CAPTEUR_X) * HAUTEUR
-        elif genre == EV_ABS and code == 1:
-            self._x = valeur / CAPTEUR_Y * LARGEUR
         elif genre == EV_ABS and code == 24:
             self._pression = valeur
         elif genre == EV_SYN and self.contact:
@@ -60,18 +57,7 @@ class Suivi:
                     self.nouveau = True
                     self.bas = max([self.bas or 0] + trait)
 
-    def _survoler(self, heure):
-        x0, y0, x1, y1 = self.cible or (0, 0, 0, 0)
-        if not (self.proche and x0 <= self._x < x1 and y0 <= self._y < y1):
-            self._entree = None
-        elif self._entree is None:
-            self._entree = heure
-
-    def cible_survolee(self, heure):
-        """Vrai si le stylet est sur la cible depuis assez longtemps. Immobile, il n'envoie rien : d'où l'heure."""
-        return self._entree is not None and not self.contact and heure - self._entree >= SURVOL
-
-    def doigt(self, genre, code, valeur):
+    def doigt(self, genre, code, valeur, heure=0.0):
         if genre != EV_ABS:
             if genre == EV_SYN:
                 for case, depart in self._departs.items():
@@ -84,11 +70,16 @@ class Suivi:
             # Stylet proche, c'est la paume de la main qui écrit ; les autres numéros sont nos propres gestes.
             if not self.proche and valeur not in doigts.NOS_NUMEROS:
                 self._departs[self._case] = None
+                self._seul, self._pose = len(self._departs) == 1, heure
         elif code == 57:
             depart = self._departs.pop(self._case, None)
             arrivee = self._positions.get(self._case, (0, 0))
             if depart and max(abs(a - b) for a, b in zip(depart, arrivee)) > GLISSEMENT:
                 self.bas = None
+            elif depart and self._seul and heure - self._pose <= APPUI:
+                x, y = arrivee[0], HAUTEUR - 1 - arrivee[1]
+                self.bouton = next((nom for nom, (x0, y0, x1, y1) in self.cibles.items()
+                                    if x0 <= x < x1 and y0 <= y < y1), self.bouton)
         elif code in (53, 54):
             self._positions.setdefault(self._case, [0, 0])[code - 53] = valeur
 
@@ -112,8 +103,8 @@ class Ecoute:
             oublier_hote()
         self.arreter()
         with self.verrou:
-            cible, self.suivi = self.suivi.cible, Suivi()
-            self.suivi.cible = cible
+            cibles, self.suivi = self.suivi.cibles, Suivi()
+            self.suivi.cibles = cibles
         for peripherique, traiter in ((PERIPHERIQUE, self._stylet), (doigts.PERIPHERIQUE, self._doigt)):
             p = subprocess.Popen(commande_ssh() + [f"echo pret; exec cat {peripherique}"], stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -140,14 +131,16 @@ class Ecoute:
         with self.verrou:
             self.suivi.bas = valeur
 
-    def viser(self, zone):
-        """Zone (x0, y0, x1, y1) dont on veut savoir si le stylet la survole, ou None."""
+    def viser(self, cibles):
+        """Boutons à surveiller : nom -> zone (x0, y0, x1, y1)."""
         with self.verrou:
-            self.suivi.cible, self.suivi._entree = zone, None
+            self.suivi.cibles, self.suivi.bouton = cibles, None
 
-    def cible_survolee(self):
+    @property
+    def bouton(self):
+        """Nom du bouton touché depuis le dernier appel à viser, ou None."""
         with self.verrou:
-            return self.suivi.cible_survolee(time.monotonic())
+            return self.suivi.bouton
 
     @property
     def stylet_proche(self):
@@ -186,4 +179,4 @@ class Ecoute:
 
     @staticmethod
     def _doigt(suivi, genre, code, valeur):
-        suivi.doigt(genre, code, valeur)
+        suivi.doigt(genre, code, valeur, time.monotonic())

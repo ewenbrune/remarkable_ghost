@@ -17,8 +17,10 @@ from .image.encre import (PAGE, aplat_efface, assombri, boite, descente_entre, e
                           pixels_effaces, touche_encre)
 from .image.png import miniature
 from .trace import mise_en_page
-from .trace.bulle import autour, choisir, composer, zone_croix
+from .trace.bulle import autour, choisir, cibles_a_l_ecran, composer
 from .trace.formes import balayage, contour, tracer_formes
+
+CONTROLE = 5                                # secondes entre deux vérifications qu'une question est encore affichée
 
 
 class Dialogue:
@@ -90,12 +92,12 @@ class Dialogue:
             self.ecoute.bas = place.bas
         return doc["visibleName"], position
 
-    def montrer_bulle(self, message, centre=None, carnet=None):
+    def montrer_bulle(self, message, centre=None, carnet=None, question=False):
         """Affiche `message` par-dessus la page, sans rien écrire dans le document ; renvoie (nom, image).
 
         Centrée sur `centre`, en pixels de la dernière image, sinon là où elle cache le moins.
         """
-        composer(message)                   # refuse un message impossible avant de toucher à la tablette
+        composer(message, question=question)        # refuse un message impossible avant de toucher à la tablette
         doc = self._preparer(carnet, garder_bulle=True)
         self.rendre_vue()
         self.rendre_outil()                 # avant, car le menu du stylo effacerait la bulle
@@ -104,16 +106,38 @@ class Dialogue:
             gris = self._sans_bulle(gris, self.bulle[2])
         self.bulle = None                   # une nouvelle bulle remplace la précédente
         if centre:
-            dessin = composer(message)
+            dessin = composer(message, question=question)
             coin = autour([c * ECHELLE for c in centre], dessin)
         else:
-            dessin, coin = choisir(message, gris, self.ecoute.bas)
+            dessin, coin = choisir(message, gris, self.ecoute.bas, question)
+        self.ecoute.viser(cibles_a_l_ecran(dessin, coin))       # avant : elle se voit 3 secondes avant la fin de montrer
         self.bulle = dessin, bulle.montrer(dessin, coin, gris), gris
-        self.ecoute.viser(zone_croix(dessin, coin))
         apres = ecran.capturer()
         if page_changee(gris, self._sans_bulle(apres, gris)):
             self.ecoute.bas = None          # la page n'est pas revenue à la même hauteur
         return doc["visibleName"], self._montrer(apres)
+
+    def demander(self, question, delai=120, centre=None, carnet=None):
+        """Pose une question dans une bulle à deux boutons et attend, puis range la bulle.
+
+        Renvoie (nom, réponse, image) : « oui », « non », « message » si l'utilisateur a écrit à la place, « partie »
+        s'il a tourné la page, ou None. L'image n'accompagne qu'un message.
+        """
+        nom, _ = self.montrer_bulle(question, centre, carnet, question=True)
+        gestes = self.ecoute.gestes()       # ce qui est écrit avant la question n'y répond pas
+        reponse, fin, controle = None, time.monotonic() + delai, time.monotonic() + CONTROLE
+        while reponse is None and time.monotonic() < fin:
+            self.ecoute.demarrer()
+            reponse = self.ecoute.bouton
+            if reponse is None and self.ecoute.gestes() != gestes and self.ecoute.prendre_message(2.5):
+                reponse = "message"
+            elif reponse is None and time.monotonic() >= controle and not self.ecoute.stylet_proche:
+                if not bulle.presente(ecran.capturer(), *self.bulle[:2]):
+                    reponse = "partie"
+                controle = time.monotonic() + CONTROLE
+            time.sleep(0.1)
+        self.ranger_bulle()
+        return nom, reponse, self._montrer(ecran.capturer()) if reponse == "message" else None
 
     def ranger_bulle(self):
         """Efface la bulle si elle est encore là : elle fausserait les captures, et cache peut-être du texte."""
@@ -123,13 +147,13 @@ class Dialogue:
         if bulle.effacer(page, dessin, zone) and self.vu is not None:
             self.vu = self._sans_bulle(self.vu, ecran.capturer())       # l'image vue par Claude reste juste
         self.bulle = None
-        self.ecoute.viser(None)
+        self.ecoute.viser({})
 
     def fermer_si_demande(self):
-        """Range la bulle si l'utilisateur tient le stylet au-dessus de sa croix."""
+        """Range la bulle si l'utilisateur a touché un de ses boutons."""
         if self.bulle is not None:
             self.ecoute.demarrer()          # sans écoute, la croix ne répondrait plus
-            if self.ecoute.cible_survolee():
+            if self.ecoute.bouton:
                 self.ranger_bulle()
 
     def _sans_bulle(self, gris, dessous):

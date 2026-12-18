@@ -1,6 +1,4 @@
 """Conversation complète sur la tablette simulée."""
-import struct
-import time
 import unittest
 from functools import partial
 from unittest.mock import patch
@@ -14,7 +12,7 @@ from remarkable_ghost.image.page_rm import Calque
 from remarkable_ghost.trace import mise_en_page
 
 from . import simulateur
-from .simulateur import brancher, ecrire
+from .simulateur import brancher, ecrire, toucher
 
 
 class Conversation(unittest.TestCase):
@@ -401,21 +399,42 @@ class BulleParDessus(unittest.TestCase):
         page = t.capturer()
         d.montrer_bulle("Bonjour !")
         x, y = t.surimpression[1][2] - 30, t.surimpression[1][1] + 30
-        t.survole, maintenant = True, time.monotonic()
-
-        def survoler(x, il_y_a):
-            for evenement in struct.iter_unpack("<8xHHi", b"".join(stylet.survol(x, y, 2))):
-                d.ecoute.suivi.stylet(*evenement, maintenant - il_y_a)
-
-        for ailleurs, il_y_a in ((x - 300, 5), (x, 0.3)):               # à côté, puis pas assez longtemps
-            survoler(ailleurs, il_y_a)
-            d.fermer_si_demande()
-            self.assertIsNotNone(t.surimpression)
-        survoler(x - 300, 3)
-        survoler(x, 2)
+        toucher(d.ecoute.suivi, x - 300, y)
+        d.fermer_si_demande()
+        self.assertIsNotNone(t.surimpression)
+        toucher(d.ecoute.suivi, x, y)
+        t.survole = True                    # le stylet s'approche aussitôt
         with patch.object(d.ecoute, "prendre_message", lambda silence: d.bulle is None):
             self.assertTrue(d.attendre(5))
-        self.assertEqual((t.capturer(), t.historique, d.ecoute.suivi.cible), (page, [], None))      # ni bulle, ni flèche
+        self.assertEqual((t.capturer(), t.historique, d.ecoute.suivi.cibles), (page, [], {}))      # ni bulle, ni flèche
+
+    def test_question_renvoie_le_bouton_touche(self):
+        for bouton in ("oui", "non"):
+            t, d = brancher(self)
+            t.carre(t.page, 400, 1000, 30)
+            page, montrer = t.capturer(), d.montrer_bulle
+
+            def repondre(*args, **options):
+                r = montrer(*args, **options)
+                x0, y0, x1, y1 = d.ecoute.suivi.cibles[bouton]
+                toucher(d.ecoute.suivi, (x0 + x1) // 2, (y0 + y1) // 2)
+                t.survole = True
+                return r
+
+            with patch.object(d, "montrer_bulle", repondre):
+                self.assertEqual(d.demander("On continue ?"), ("T", bouton, None))
+            self.assertEqual((t.capturer(), t.historique, d.bulle), (page, [], None))
+
+    def test_question_sans_bouton(self):
+        t, d = brancher(self)
+        ecrire(d.ecoute.suivi, [(200, 500), (240, 560)])                            # avant la question
+        self.assertEqual(d.demander("On continue ?", 0.5), ("T", None, None))       # délai passé
+        self.assertIsNone(t.surimpression)
+        with patch.object(d.ecoute, "gestes", side_effect=range(999)):              # il écrit après la question
+            _, reponse, image = d.demander("On continue ?", 5)
+        self.assertEqual((reponse, image[:4], t.surimpression), ("message", b"\x89PNG", None))
+        with patch("remarkable_ghost.dialogue.CONTROLE", 0), patch.object(bulle, "presente", lambda *a: False):
+            self.assertEqual(d.demander("On continue ?", 5)[1], "partie")
 
     def test_rattrape_un_glissement_perdu_en_effacant(self):
         t, d = brancher(self)
