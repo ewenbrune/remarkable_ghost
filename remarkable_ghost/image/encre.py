@@ -101,14 +101,6 @@ def descente_entre(avant, apres):
         0 <= y - d < HAUTEUR and apres[(y - d) * LARGEUR + x] < NOIR for x, y in points), -abs(d)))
 
 
-def petite_descente(avant, apres, maximum):
-    """Comme descente_entre, pour une descente de 0 à `maximum` : les compare toutes. Dans le doute, la plus grande."""
-    points = _echantillon(avant)
-    juste = lambda d: sum(y < d or apres[(y - d) * LARGEUR + x] < NOIR for x, y in points)
-    mieux = max(range(maximum, -1, -1), key=juste)
-    return mieux if len(points) >= 30 and juste(mieux) > 0.9 * len(points) else None
-
-
 def _echantillon(gris):
     """Environ 400 points d'encre, hors de la barre d'outils et des boutons du haut."""
     points = [(i % LARGEUR, i // LARGEUR) for i in range(COIN * LARGEUR, len(gris), 7)

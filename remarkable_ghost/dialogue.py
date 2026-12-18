@@ -109,14 +109,14 @@ class Dialogue:
         gris = ecran.capturer()
         if self.bulle and bulle.presente(gris, *self.bulle[:2]):
             gris = self._sans_bulle(gris, self.bulle[2])
-        self.bulle = None                   # une nouvelle bulle remplace la précédente
+        precedente, self.bulle = self.bulle and self.bulle[1], None     # une nouvelle bulle remplace la précédente
         if centre:
             dessin = composer(message, question=question)
             coin = autour([c * ECHELLE for c in centre], dessin)
         else:
             dessin, coin = choisir(message, gris, self.ecoute.bas, question)
-        self.ecoute.viser(cibles_a_l_ecran(dessin, coin))       # avant : elle se voit 3 secondes avant la fin de montrer
-        self.bulle = dessin, bulle.montrer(dessin, coin, gris), gris
+        self.ecoute.viser(cibles_a_l_ecran(dessin, coin))       # avant : elle se voit 4 secondes avant la fin de montrer
+        self.bulle = dessin, bulle.montrer(dessin, coin, precedente), gris
         apres = ecran.capturer()
         if page_changee(gris, self._sans_bulle(apres, gris)):
             self.ecoute.bas = None          # la page n'est pas revenue à la même hauteur
@@ -162,8 +162,8 @@ class Dialogue:
         """Efface la bulle si elle est encore là : elle fausserait les captures, et cache peut-être du texte."""
         if self.bulle is None:
             return
-        dessin, zone, page = self.bulle
-        if bulle.effacer(page, dessin, zone) and self.vu is not None:
+        dessin, zone, _ = self.bulle
+        if bulle.effacer(dessin, zone) and self.vu is not None:
             self.vu = self._sans_bulle(self.vu, ecran.capturer())       # l'image vue par Claude reste juste
         self.bulle = None
         self.ecoute.viser({})

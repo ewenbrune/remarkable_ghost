@@ -1,6 +1,5 @@
 """Tablette simulée : elle reçoit les vrais évènements du stylet et rend de vraies captures."""
 import math
-from contextlib import contextmanager
 import struct
 import time
 from unittest.mock import patch
@@ -66,8 +65,6 @@ class TabletteSimulee:
         self.calques, self.actif = [bytearray(b"\xff") * (LARGEUR * HAUTEUR)], 0      # de haut en bas
         self.zoom, self.descente, self.sorties = False, 0, {}
         self.descente_max = 10 * HAUTEUR
-        self.gestes_perdus = 0              # la tablette en ignore parfois un
-        self.survole = self.reserve = False  # stylet près de l'écran ; caché à l'interface
         self.surimpression, self.bulles_ratees = None, 0         # bulle affichée par-dessus la page
         self.masques, self.menu_calques, self.historique, self.encre = set(), False, [], 0
 
@@ -130,20 +127,17 @@ class TabletteSimulee:
                 g[y * LARGEUR + x0:y * LARGEUR + x1] = dessin.gris[k * dessin.largeur:(k + 1) * dessin.largeur]
         return bytes(g)
 
-    @contextmanager
-    def recopie(self, programme, dessin, zone):
-        """Comme bulle._recopie ; les premières bulles peuvent rater un bout."""
-        yield
-        if self.bulles_ratees:
-            self.bulles_ratees -= 1
-            dessin = dessin._replace(gris=dessin.gris[:len(dessin.gris) // 2] + b"\xff" * (len(dessin.gris) // 2))
-        self.surimpression = dessin, zone
-
-    @contextmanager
-    def stylet_reserve(self, programme):
-        self.reserve = True
-        yield
-        self.reserve = False
+    def redessiner(self, programme, ordre, dessin, zone, precedente=()):
+        """Comme bulle._redessiner ; les premières bulles peuvent rater un bout."""
+        if ordre == "effacer" and self.surimpression != (dessin, zone):
+            return "absente"
+        self.surimpression = None
+        if ordre == "afficher":
+            if self.bulles_ratees:
+                self.bulles_ratees -= 1
+                dessin = dessin._replace(gris=dessin.gris[:len(dessin.gris) // 2] + b"\xff" * (len(dessin.gris) // 2))
+            self.surimpression = dessin, zone
+        return "fait 0"
 
     def noirs_affiches(self, zone, adresse=None):
         g, (x0, y0, x1, y1) = self.capturer(), zone
@@ -151,11 +145,6 @@ class TabletteSimulee:
 
     def toucher(self, images, delai=0):
         """Gestes des doigts : deux pour défiler ou zoomer, un sur l'étiquette pour revenir à 1.0x."""
-        if self.survole and not self.reserve:
-            return                          # la tablette croit à la paume de la main
-        if self.gestes_perdus:
-            self.gestes_perdus -= 1
-            return
         doigt, trajets, self.surimpression = 0, {}, None         # la page sera redessinée
         for image in images:
             for k in range(0, len(image), 16):
@@ -282,7 +271,7 @@ def brancher(test, bouton="stylo", pdf=False):
     d.assistant = True
     for cible, nom, valeur in [(ecran, "capturer", t.capturer), (stylet, "envoyer", t.envoyer),
                                (doigts, "envoyer", t.toucher), (bulle, "_installer", lambda: "programme"),
-                               (bulle, "_recopie", t.recopie), (bulle, "_stylet_reserve", t.stylet_reserve),
+                               (bulle, "_redessiner", t.redessiner),
                                (bulle, "_trouver_affichage", lambda programme, gris: None),
                                (bulle, "_noirs_affiches", t.noirs_affiches),
                                (documents, "est_un_carnet", lambda doc: not pdf), (time, "sleep", lambda s: None),

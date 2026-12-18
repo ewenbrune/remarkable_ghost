@@ -372,26 +372,20 @@ class BulleParDessus(unittest.TestCase):
         d.montrer_bulle("Ici !", centre=[690, 930])
         self.assertEqual(t.surimpression[1][2:], (1384, 1860))     # ramenée dans l'écran
 
-    def test_laisse_la_page_ou_elle_etait(self):
-        t, d = brancher(self)
-        t.carre(t.page, 400, 1000, 30)
-        d.deplacer_vue("descendre", 100)
-        descente, d.ecoute.bas = t.descente, 830
-        for reste in (500, 45, 20, 0):      # la page peut buter en bas
-            with self.subTest(reste=reste):
-                t.descente_max = descente + reste
-                d.montrer_bulle("Bonjour !")
-                self.assertEqual((t.descente, d.ecoute.bas), (descente, 830))
-                d.ranger_bulle()
-                self.assertEqual((t.descente, t.surimpression), (descente, None))
-
     def test_n_efface_rien_si_l_utilisateur_a_tourne_la_page(self):
         t, d = brancher(self)
         d.montrer_bulle("Bonjour !")
         t.surimpression = None
-        with patch.object(bulle.vue, "glisser", lambda distance: self.fail("inutile")):
-            d.repondre("Oui")
+        d.repondre("Oui")
         self.assertIsNone(d.bulle)
+
+    def test_dit_a_la_tablette_quelle_bulle_est_remplacee(self):
+        t, d = brancher(self)
+        d.montrer_bulle("Bonjour !")
+        zone, appels = d.bulle[1], []
+        with patch.object(bulle, "_redessiner", lambda *a: appels.append(a[1:2] + a[4:]) or t.redessiner(*a)):
+            d.montrer_bulle("Encore !")
+        self.assertEqual(appels, [("afficher", zone)])
 
     def test_la_croix_ferme_la_bulle(self):
         t, d = brancher(self)
@@ -403,7 +397,6 @@ class BulleParDessus(unittest.TestCase):
         d.fermer_si_demande()
         self.assertIsNotNone(t.surimpression)
         toucher(d.ecoute.suivi, x, y)
-        t.survole = True                    # le stylet s'approche aussitôt
         with patch.object(d.ecoute, "prendre_message", lambda silence: d.bulle is None):
             self.assertTrue(d.attendre(5))
         self.assertEqual((t.capturer(), t.historique, d.ecoute.suivi.cibles), (page, [], {}))      # ni bulle, ni flèche
@@ -418,7 +411,6 @@ class BulleParDessus(unittest.TestCase):
                 r = montrer(*args, **options)
                 x0, y0, x1, y1 = d.ecoute.suivi.cibles[bouton]
                 toucher(d.ecoute.suivi, (x0 + x1) // 2, (y0 + y1) // 2)
-                t.survole = True
                 return r
 
             with patch.object(d, "montrer_bulle", repondre):
@@ -460,22 +452,6 @@ class BulleParDessus(unittest.TestCase):
         self.assertEqual((reponse, image[:4], t.surimpression), ("message", b"\x89PNG", None))
         with patch("remarkable_ghost.dialogue.CONTROLE", 0), patch.object(bulle, "presente", lambda *a: False):
             self.assertEqual(d.demander("On continue ?", 5)[1], "partie")
-
-    def test_rattrape_un_glissement_perdu_en_effacant(self):
-        t, d = brancher(self)
-        t.carre(t.page, 400, 1000, 30)
-        d.deplacer_vue("descendre", 100)
-        page = t.capturer()
-        d.montrer_bulle("Bonjour !")
-        ecarter = bulle.vue.ecarter
-
-        def puis_perdre(capture):
-            retour, t.gestes_perdus = ecarter(capture), 1
-            return retour
-
-        with patch.object(bulle.vue, "ecarter", puis_perdre):
-            d.ranger_bulle()
-        self.assertEqual((t.capturer(), t.gestes_perdus), (page, 0))
 
     def test_pas_de_fleche_apres_une_bulle(self):
         t, d = brancher(self)

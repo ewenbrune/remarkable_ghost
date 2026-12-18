@@ -74,7 +74,7 @@ def repondre(d, message, attendre=0, mon_calque=False, carnet=None):
 @outil("Affiche un court message dans une bulle, par-dessus la page et sans rien écrire dans le document. Elle se place "
        "dans l'endroit le plus vide, près du dernier message, et disparaît quand l'utilisateur tourne la page ou que tu agis "
        "sur la page ; il peut aussi la fermer en touchant sa croix du doigt. À choisir dans un livre ou un PDF, où la place manque, ou si l'utilisateur ne veut pas de traces. Huit lignes "
-       "d'environ 30 caractères au plus, mêmes caractères que repondre. Prend une dizaine de secondes. Avec `attendre`, renvoie ensuite "
+       "d'environ 30 caractères au plus, mêmes caractères que repondre. S'affiche en quelques secondes. Avec `attendre`, renvoie ensuite "
        "l'image du message suivant.", requis=["message"],
        message={"type": "string", "description": "Texte ; les retours à la ligne sont conservés."},
        attendre={"type": "integer", "minimum": 0, "maximum": 600, "default": 0,

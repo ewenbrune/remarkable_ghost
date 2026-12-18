@@ -1,8 +1,9 @@
 """Afficher une bulle par-dessus la page, sans rien écrire dans le document.
 
-L'écran à encre ne redessine que les zones que l'interface lui signale. On fait donc glisser la page d'un rien,
-puis on la ramène, ce qui la redessine en entier, pendant qu'un petit programme recopie la bulle en boucle dans
-l'image : l'écran la prend pour la page. Elle reste jusqu'à ce que l'interface redessine cet endroit.
+L'écran à encre ne redessine que les zones que l'interface lui signale. Un petit programme, sur la tablette, fait donc
+glisser la page d'un rien puis la ramène, ce qui la redessine en entier, pendant qu'il recopie la bulle en boucle dans
+l'image : l'écran la prend pour la page. Elle reste jusqu'à ce que l'interface redessine cet endroit. Piloter ces
+gestes depuis le PC prenait dix fois plus de temps.
 
 L'image réellement affichée est aussi en mémoire : on la lit pour contrôler, et recommencer s'il manque un bout.
 """
@@ -11,49 +12,47 @@ import hashlib
 import os
 import subprocess
 import time
-from contextlib import contextmanager
+from contextlib import suppress
 from pathlib import Path
 
 from ..geometrie import HAUTEUR, LARGEUR
 from ..image.encre import NOIR
-from . import ecran, stylet, vue
+from . import ecran, vue
 from .connexion import CACHE, ErreurTablette, commande_ssh, executer
 
 SOURCE = Path(__file__).parent.parent / "tablette" / "bulle.go"
 # Image affichée : 2 octets par pixel, le premier allant de 0 (noir) à 30 (blanc), tournée d'un quart de tour.
 PAS, OCTETS_AFFICHES, MILIEU = 1880, 1404 * 1880 * 2, 15
-DUREE = 3600                                # ms de recopie : jusqu'après la disparition de la barre de défilement
 ESSAIS = 3
 PARFAIT, PASSABLE = 0.001, 0.01             # parts de pixels faux
 _affichee = None                            # adresse de l'image affichée
 
 
-def montrer(bulle, coin, page) -> tuple:
+def montrer(bulle, coin, precedente=None) -> tuple:
     """Affiche la bulle, son coin en haut à gauche à `coin` ; renvoie sa zone (x0, y0, x1, y1) en pixels d'écran.
 
-    `page` est la capture de la page sans bulle, pour la remettre exactement à sa place.
+    `precedente` est la zone d'une bulle encore affichée, que celle-ci remplace.
     """
     programme = _installer()
     zone = *coin, coin[0] + bulle.largeur, coin[1] + bulle.hauteur
-    _trouver_affichage(programme, ecran.capturer())
-    for essai in range(1, ESSAIS + 1):
-        retour = vue.ecarter(page)
-        with _recopie(programme, bulle, zone):
-            vue.glisser(retour)
-        if part_fausse(bulle, zone) <= (PARFAIT if essai < ESSAIS else PASSABLE):
-            return zone
-    effacer(page)
-    raise ErreurTablette("la bulle ne s'affiche pas entièrement : elle a été effacée. Utiliser repondre")
+    if _affichee is None:
+        _trouver_affichage(programme, ecran.capturer())
+    try:
+        for essai in range(1, ESSAIS + 1):
+            _redessiner(programme, "afficher", bulle, zone, precedente or ())
+            if part_fausse(bulle, zone) <= (PARFAIT if essai < ESSAIS else PASSABLE):
+                return zone
+            _trouver_affichage(programme, ecran.capturer())     # elle change si l'interface a redémarré
+        raise ErreurTablette("la bulle ne s'affiche pas entièrement : elle a été effacée. Utiliser repondre")
+    except ErreurTablette:
+        _redessiner(programme, "forcer", bulle, zone)
+        raise
 
 
-def effacer(page, bulle=None, zone=None) -> bool:
-    """Fait redessiner la page, à condition que cette bulle y soit encore si elle est donnée ; dit si c'est fait."""
-    with _stylet_reserve(_installer()):
-        gris = ecran.capturer()             # 0,9 s : juste après le départ du stylet, les doigts sont encore ignorés
-        if bulle and not presente(gris, bulle, zone):
-            return False
-        vue.glisser(vue.ecarter(page))
-        vue.remettre(page)
+def effacer(bulle, zone) -> bool:
+    """Fait redessiner la page, si cette bulle y est encore ; dit si c'est fait."""
+    if _redessiner(_installer(), "effacer", bulle, zone) == "absente":
+        return False
     time.sleep(vue.INDICATEURS)
     return True
 
@@ -99,39 +98,25 @@ def _installer() -> str:
     return distant
 
 
-@contextmanager
-def _recopie(programme, bulle, zone):
-    """Recopie la bulle en boucle dans l'image de l'interface pendant DUREE, bloc compris."""
-    x0, y0, _, _ = zone
-    debut = 8 + (y0 * LARGEUR + x0) * 4     # après l'en-tête de 8 octets
-    p = subprocess.Popen(commande_ssh() + [
-        f"gunzip | {programme} recopier $(pidof xochitl | cut -d' ' -f1) {ecran.adresse()} {ecran.OCTETS} "
-        f"{debut} {LARGEUR * 4} {bulle.largeur * 4} {DUREE}"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+def _redessiner(programme, ordre, bulle, zone, precedente=()) -> str:
+    """Lance `ordre` sur la tablette et attend la fin ; renvoie sa réponse, « fait … » ou « absente »."""
+    nombres = ecran.adresse(), ecran.OCTETS, *zone[:2], bulle.largeur, bulle.hauteur, *precedente
+    commande = f"{programme} {ordre} $(pidof xochitl | cut -d' ' -f1) {' '.join(map(str, nombres))}"
+    p = subprocess.Popen(commande_ssh() + [commande], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
-        p.stdin.write(gzip.compress(b"".join(bytes((v, v, v, 255)) for v in bulle.gris), 1))
-        p.stdin.close()
-        if (reponse := p.stdout.readline().strip()) != b"pret":
-            raise ErreurTablette(f"bulle refusée par la tablette ({reponse.decode(errors='replace')}). Utiliser repondre")
-        yield
+        p.stdin.write(gzip.compress(bulle.gris))
+        p.stdin.flush()                     # sans fermer : le programme arrêterait sa recopie
+        reponse = p.stdout.read().decode(errors="replace").strip()
+    except BrokenPipeError:
+        reponse = p.stdout.read().decode(errors="replace").strip()
     finally:
-        p.stdout.read()
+        with suppress(BrokenPipeError):
+            p.stdin.close()
         p.stdout.close()
         p.wait()
-
-
-@contextmanager
-def _stylet_reserve(programme):
-    """Cache le stylet à l'interface le temps du bloc : quand il survole l'écran, elle ignore les doigts."""
-    p = subprocess.Popen(commande_ssh() + [f"{programme} reserver {stylet.PERIPHERIQUE}"],
-                         stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    try:
-        if (reponse := p.stdout.readline().strip()) != b"pret":
-            raise ErreurTablette(f"stylet impossible à réserver ({reponse.decode(errors='replace')}), bulle toujours là")
-        yield
-    finally:
-        p.stdin.close()                     # le programme rend le stylet
-        p.stdout.close()
-        p.wait()
+    if not reponse.startswith(("fait", "absente")):
+        raise ErreurTablette(f"la tablette n'a pas pu redessiner la page ({reponse or 'sans réponse'}). Utiliser repondre")
+    return reponse
 
 
 # --- Image réellement affichée
