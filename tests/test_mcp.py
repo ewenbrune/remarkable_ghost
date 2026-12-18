@@ -33,7 +33,7 @@ class Mcp(unittest.TestCase):
 
     def test_ferme_la_bulle_entre_deux_outils(self):
         serveur, appels = mcp.Serveur(io.StringIO()), []
-        with patch.object(serveur.dialogue, "fermer_si_demande", lambda: appels.append(serveur.verrou_tablette.locked())), \
+        with patch.object(serveur.dialogue, "basculer_si_demande", lambda: appels.append(serveur.verrou_tablette.locked())), \
                 patch.object(mcp.time, "sleep", side_effect=[None, None, SystemExit]), self.assertRaises(SystemExit):
             serveur.veiller()
         self.assertEqual((appels, serveur.verrou_tablette.locked()), ([True, True], False))
@@ -42,7 +42,8 @@ class Mcp(unittest.TestCase):
         with patch.object(dialogue.Dialogue, "repondre", return_value=("T", "dessous")) as repondre, \
                 patch.object(dialogue.Dialogue, "attendre", return_value=None) as attendre:
             r = self.demander("tools/call", name="repondre", arguments={"message": "Oui", "attendre": 30})
-        self.assertEqual(r["result"]["content"][0]["text"], "Réponse écrite dans « T ». Rien de nouveau pour l'instant.")
+        texte = r["result"]["content"][0]["text"]
+        self.assertTrue(texte.startswith("Réponse écrite dans « T ». Mode assistant en veille"), texte)
         repondre.assert_called_once_with("Oui", None, False)
         attendre.assert_called_once_with(30, 2.5)
         for fonction, definition in mcp.OUTILS.values():

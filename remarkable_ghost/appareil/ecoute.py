@@ -11,6 +11,7 @@ from .connexion import ErreurTablette, commande_ssh, oublier_hote
 
 GLISSEMENT = 60         # au-delà, un doigt a sans doute fait défiler ou tourné la page
 
+TROIS_DOIGTS = 200, 2.0  # pixels au moins et secondes au plus, pour le geste du mode assistant
 APPUI = 1.0             # secondes : plus long, c'est une main posée et non un appui sur un bouton
 
 
@@ -28,6 +29,8 @@ class Suivi:
         self.dernier = 0.0
         self.cibles = {}            # nom -> zone (x0, y0, x1, y1) des boutons d'une bulle
         self.bouton = None          # dernier bouton touché du doigt
+        self.geste = False          # glissement à trois doigts, pas encore traité
+        self._trajets, self._debut = [], 0.0    # doigts levés depuis que le premier s'est posé
         self._seul, self._pose = False, 0.0     # un seul doigt sur l'écran, et depuis quelle heure
         self._y = self._pression = 0
         self._trait, self._pressions = [], set()
@@ -69,11 +72,16 @@ class Suivi:
         elif code == 57 and valeur >= 0:
             # Stylet proche, c'est la paume de la main qui écrit ; les autres numéros sont nos propres gestes.
             if not self.proche and valeur not in doigts.NOS_NUMEROS:
+                if not self._departs:
+                    self._trajets, self._debut = [], heure
                 self._departs[self._case] = None
                 self._seul, self._pose = len(self._departs) == 1, heure
         elif code == 57:
             depart = self._departs.pop(self._case, None)
             arrivee = self._positions.get(self._case, (0, 0))
+            if depart:
+                self._trajets.append((arrivee[0] - depart[0], arrivee[1] - depart[1]))
+                self.geste |= not self._departs and self._trois_doigts(heure)
             if depart and max(abs(a - b) for a, b in zip(depart, arrivee)) > GLISSEMENT:
                 self.bas = None
             elif depart and self._seul and heure - self._pose <= APPUI:
@@ -82,6 +90,13 @@ class Suivi:
                                     if x0 <= x < x1 and y0 <= y < y1), self.bouton)
         elif code in (53, 54):
             self._positions.setdefault(self._case, [0, 0])[code - 53] = valeur
+
+    def _trois_doigts(self, heure):
+        """Vrai si trois doigts, ni plus ni moins, viennent de glisser ensemble dans le même sens."""
+        distance, duree = TROIS_DOIGTS
+        if len(self._trajets) != 3 or heure - self._debut > duree:
+            return False
+        return any(all(sens * t[axe] >= distance for t in self._trajets) for axe in (0, 1) for sens in (-1, 1))
 
     def message_fini(self, silence, heure):
         if not self.nouveau or self.contact:
@@ -151,6 +166,17 @@ class Ecoute:
         """Valeur qui change dès que l'utilisateur fait un geste au stylet."""
         with self.verrou:
             return id(self.suivi), self.suivi.traits
+
+    def prendre_geste(self):
+        """Vrai une seule fois par glissement à trois doigts."""
+        with self.verrou:
+            geste, self.suivi.geste = self.suivi.geste, False
+            return geste
+
+    def oublier_message(self):
+        """Ignore ce qui a été écrit jusqu'ici."""
+        with self.verrou:
+            self.suivi.nouveau = False
 
     def prendre_message(self, silence):
         """Vrai une seule fois par message, quand l'utilisateur a fini de l'écrire."""

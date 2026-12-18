@@ -21,6 +21,7 @@ from .trace.bulle import autour, choisir, cibles_a_l_ecran, composer
 from .trace.formes import balayage, contour, tracer_formes
 
 CONTROLE = 5                                # secondes entre deux vérifications qu'une question est encore affichée
+CONFIRMATION = 30                           # secondes pour confirmer le mode assistant
 
 
 class Dialogue:
@@ -31,6 +32,7 @@ class Dialogue:
         self.historique = Historique()
         self.vu = None                      # dernière capture montrée à Claude
         self.avant_zoom = None              # (capture, bas) avant notre zoom, sinon None
+        self.assistant = False              # en veille, ce que l'utilisateur écrit n'est pas pour nous
         self.bulle = None                   # (bulle, zone, capture d'avant) affichée, sinon None
 
     # --- Lire
@@ -43,6 +45,8 @@ class Dialogue:
     def attendre(self, delai=120, silence=2.5):
         """Attend que l'utilisateur écrive puis s'arrête ; renvoie l'image de l'écran, ou None.
 
+        En veille, ignore tout ce qu'il écrit, jusqu'à ce qu'il active le mode assistant.
+
         Une flèche dans la marge lui montre aussitôt que son message est lu, sauf s'il répond à une bulle :
         on ne veut alors rien écrire dans son document.
         """
@@ -52,8 +56,9 @@ class Dialogue:
         while True:
             self.ecoute.demarrer()
             self.fermer_si_demande()
+            self.basculer_si_demande()
             # Sans document ouvert, ce sont des appuis dans la liste des documents.
-            if self.ecoute.prendre_message(silence) and documents.un_document_est_affiche():
+            if self.assistant and self.ecoute.prendre_message(silence) and documents.un_document_est_affiche():
                 gris = ecran.capturer()
                 if not sans_trace:
                     self._signaler(gris)
@@ -138,6 +143,20 @@ class Dialogue:
             time.sleep(0.1)
         self.ranger_bulle()
         return nom, reponse, self._montrer(ecran.capturer()) if reponse == "message" else None
+
+    def basculer_si_demande(self):
+        """Après un glissement à trois doigts, active ou arrête le mode assistant si l'utilisateur le confirme."""
+        if not self.ecoute.prendre_geste():
+            return
+        question = "Arrêter l'assistant ?" if self.assistant else "Activer l'assistant ?"
+        try:
+            _, reponse, _ = self.demander(question, CONFIRMATION)
+        except ErreurTablette:
+            return                          # aucun document ouvert, ou stylet resté près de l'écran : geste à refaire
+        if reponse == "oui":
+            self.assistant = not self.assistant
+        self.ecoute.oublier_message()       # écrit avant l'activation, ou à la place d'un bouton
+        self.ecoute.prendre_geste()         # refait pendant la question
 
     def ranger_bulle(self):
         """Efface la bulle si elle est encore là : elle fausserait les captures, et cache peut-être du texte."""

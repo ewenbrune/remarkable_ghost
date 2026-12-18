@@ -12,7 +12,7 @@ from remarkable_ghost.appareil.connexion import ErreurTablette
 from remarkable_ghost.appareil.stylet import images_trait
 from remarkable_ghost.geometrie import HAUTEUR, LARGEUR
 
-from .simulateur import ecrire, page_avec, toucher
+from .simulateur import ecrire, page_avec, glisser_a, toucher
 
 
 class Documents(unittest.TestCase):
@@ -95,6 +95,16 @@ class EcouteDirecte(unittest.TestCase):
         s.stylet(1, 320, 0, 0)
         toucher(s, 650, 350)
         self.assertEqual(s.bouton, "non")
+
+    def test_glissement_a_trois_doigts(self):
+        s = ecoute.Suivi()
+        for geste in ((1, 400, 0), (2, 0, 400), (4, 400, 0), (3, 50, 0), (3, 400, 0, 5)):
+            glisser_a(s, *geste)
+            self.assertFalse(s.geste, geste)
+        for sens in ((400, 30), (-400, 0), (0, 400), (30, -400)):
+            s.geste = False
+            glisser_a(s, 3, *sens)
+            self.assertTrue(s.geste, sens)
 
 
 class Ecran(unittest.TestCase):

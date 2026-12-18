@@ -12,7 +12,7 @@ from remarkable_ghost.image.page_rm import Calque
 from remarkable_ghost.trace import mise_en_page
 
 from . import simulateur
-from .simulateur import brancher, ecrire, toucher
+from .simulateur import brancher, ecrire, glisser_a, toucher
 
 
 class Conversation(unittest.TestCase):
@@ -424,6 +424,31 @@ class BulleParDessus(unittest.TestCase):
             with patch.object(d, "montrer_bulle", repondre):
                 self.assertEqual(d.demander("On continue ?"), ("T", bouton, None))
             self.assertEqual((t.capturer(), t.historique, d.bulle), (page, [], None))
+
+    def test_mode_assistant(self):
+        t, d = brancher(self)
+        d.assistant = False
+        questions = []
+
+        def demander(question, delai):
+            questions.append(question)
+            return "T", reponse, None
+
+        with patch.object(d, "demander", demander):
+            ecrire(d.ecoute.suivi, [(200, 500), (240, 560)])
+            self.assertIsNone(d.attendre(0, 0))                         # en veille
+            for reponse, actif in (("non", False), (None, False), ("oui", True)):
+                glisser_a(d.ecoute.suivi, 3, 0, 400)
+                self.assertIsNone(d.attendre(0, 0))                     # écrit avant l'activation
+                self.assertEqual(d.assistant, actif)
+            ecrire(d.ecoute.suivi, [(200, 700), (240, 760)])
+            self.assertIsNotNone(d.attendre(0, 0))
+            glisser_a(d.ecoute.suivi, 3, 0, 400)
+            d.attendre(0, 0)
+            ecrire(d.ecoute.suivi, [(200, 900), (240, 960)])
+            self.assertIsNone(d.attendre(0, 0))
+        self.assertFalse(d.assistant)
+        self.assertEqual(questions, ["Activer l'assistant ?"] * 3 + ["Arrêter l'assistant ?"])
 
     def test_question_sans_bouton(self):
         t, d = brancher(self)

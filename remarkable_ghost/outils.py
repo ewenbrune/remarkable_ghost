@@ -40,14 +40,19 @@ def lire_page(d):
     return (f"Écran : « {nom} »." if nom else "Écran : aucun document ouvert."), image
 
 
-@outil("Attend que l'utilisateur écrive puis s'arrête, et renvoie l'image de l'écran. Si rien n'arrive, le dit : on peut "
+@outil("Attend que l'utilisateur écrive puis s'arrête, et renvoie l'image de l'écran. Ignore ce qu'il écrit tant que le mode "
+       "assistant est en veille. Si rien n'arrive, le dit : on peut "
        "rappeler l'outil.", lecture=True,
        delai={"type": "integer", "minimum": 5, "maximum": 600, "default": 120, "description": "Attente maximale, en secondes."},
        silence={"type": "number", "minimum": 1, "maximum": 60, "default": 2.5,
                 "description": "Secondes sans changement avant de considérer le message terminé."})
 def attendre_message(d, delai=120, silence=2.5):
     image = d.attendre(min(int(delai), 600), float(silence))
-    return ("Nouveau message :" if image else "Rien de nouveau pour l'instant."), image
+    if image:
+        return "Nouveau message :", image
+    return ("Rien de nouveau pour l'instant." if d.assistant else
+            "Mode assistant en veille : l'utilisateur ne s'adresse pas à toi. Il l'active par un glissement à trois doigts. "
+            "Rappeler attendre_message avec delai = 600, sans rien écrire."), None
 
 
 @outil("Écrit un texte court au stylet dans une zone vide de l'écran, si possible sous le dernier message. Le document doit "

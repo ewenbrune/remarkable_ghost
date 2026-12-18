@@ -55,7 +55,11 @@ Exemple de `.mcp.json` sous Linux :
 
 Si Claude tourne sous Windows et l'outil dans WSL, la commande devient `wsl.exe`, avec les arguments `--cd /chemin/linux/remarkable_ghost -e python3 -m remarkable_ghost.mcp`.
 
-Demandez ensuite à Claude : « discutons sur la tablette ». Laissez le carnet ouvert et levez le stylet après chaque message. Un message est lu environ 3 secondes après le dernier trait ; une flèche dans la marge montre alors que Claude prépare sa réponse.
+Demandez ensuite à Claude : « discutons sur la tablette ». Il se met en veille : il ne répond pas à ce que vous écrivez.
+
+**Mode assistant** : glissez trois doigts ensemble sur l'écran, dans n'importe quel sens, stylet éloigné. Une bulle demande de confirmer, avec V ou X. Claude répond alors à ce que vous écrivez, jusqu'à ce que vous refassiez le même geste. Ce que vous avez écrit avant l'activation n'est pas lu comme un message, mais reste visible à l'écran. La conversation doit rester ouverte, et Claude repart en veille au redémarrage de son client.
+
+Une fois le mode activé, laissez le carnet ouvert et levez le stylet après chaque message. Un message est lu environ 3 secondes après le dernier trait ; une flèche dans la marge montre alors que Claude prépare sa réponse.
 
 | Outil | Effet |
 |---|---|
@@ -63,6 +67,7 @@ Demandez ensuite à Claude : « discutons sur la tablette ». Laissez le carnet 
 | `attendre_message` | Attend que vous ayez fini d'écrire |
 | `repondre` | Écrit dans une zone vide, si possible sous votre message, en plus petit s'il le faut |
 | `bulle` | Affiche un court message par-dessus la page, sans rien écrire dans le document |
+| `demander` | Pose une question dans une bulle, avec deux boutons, et renvoie la réponse |
 | `dessiner` | Lignes, flèches, rectangles, ellipses, courbes, texte à une position donnée |
 | `gommer` | Efface un rectangle ou une zone de forme libre : au bout gomme pour une petite zone isolée, au lasso sinon |
 | `annuler` | Retire la dernière action de Claude, jamais les vôtres |

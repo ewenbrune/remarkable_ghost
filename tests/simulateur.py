@@ -38,6 +38,23 @@ def toucher(suivi, x, y, duree=0.1, doigts_poses=1, vers=None):
             suivi.doigt(*e, 10.0 + duree)
 
 
+
+def glisser_a(suivi, doigts_poses, dx, dy, duree=0.5):
+    """L'utilisateur glisse plusieurs doigts ensemble, posés et levés l'un après l'autre."""
+    def envoyer(k, *evenements):
+        for e in ((3, 47, k), *evenements, (0, 0, 0)):
+            suivi.doigt(*e, heure)
+
+    heure = 10.0
+    for k in range(doigts_poses):
+        envoyer(k, (3, 57, 5 + k), (3, 53, 600 + 150 * k), (3, 54, 900))
+    for k in range(doigts_poses):
+        envoyer(k, (3, 53, 600 + 150 * k + dx), (3, 54, 900 - dy))
+    heure += duree
+    for k in range(doigts_poses):
+        envoyer(k, (3, 57, -1))
+
+
 class TabletteSimulee:
     """Page, barre d'outils et annulation, pilotées par les évènements du stylet."""
 
@@ -262,6 +279,7 @@ class TabletteSimulee:
 def brancher(test, bouton="stylo", pdf=False):
     """(tablette simulée, dialogue relié à elle), le temps du test."""
     t, d = TabletteSimulee(bouton, pdf), Dialogue(Ecoute())
+    d.assistant = True
     for cible, nom, valeur in [(ecran, "capturer", t.capturer), (stylet, "envoyer", t.envoyer),
                                (doigts, "envoyer", t.toucher), (bulle, "_installer", lambda: "programme"),
                                (bulle, "_recopie", t.recopie), (bulle, "_stylet_reserve", t.stylet_reserve),
