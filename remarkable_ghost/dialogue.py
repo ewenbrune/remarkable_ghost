@@ -107,7 +107,7 @@ class Dialogue:
             coin = autour([c * ECHELLE for c in centre], dessin)
         else:
             dessin, coin = choisir(message, gris, self.ecoute.bas)
-        self.bulle = dessin, bulle.montrer(dessin, coin), gris
+        self.bulle = dessin, bulle.montrer(dessin, coin, gris), gris
         apres = ecran.capturer()
         if page_changee(gris, self._sans_bulle(apres, gris)):
             self.ecoute.bas = None          # la page n'est pas revenue à la même hauteur
@@ -118,7 +118,7 @@ class Dialogue:
         if self.bulle is None:
             return
         if bulle.presente(ecran.capturer(), *self.bulle[:2]):
-            bulle.effacer()
+            bulle.effacer(self.bulle[2])
             if self.vu is not None:         # la dernière image montrée à Claude reste juste, la bulle en moins
                 self.vu = self._sans_bulle(self.vu, ecran.capturer())
         self.bulle = None

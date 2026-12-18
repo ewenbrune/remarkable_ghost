@@ -91,9 +91,7 @@ def _a_l_ecran(traits, echelle=1.0):
 
 def descente_entre(avant, apres):
     """De combien de pixels la page est descendue entre deux captures ; None si l'encre ne le dit pas."""
-    points = [(i % LARGEUR, i // LARGEUR) for i in range(COIN * LARGEUR, len(avant), 7)
-              if avant[i] < NOIR and LARGEUR_BARRE <= i % LARGEUR < LARGEUR - 2]
-    points = points[::max(1, len(points) // 400)]
+    points = _echantillon(avant)
     descentes = sorted(range(-HAUTEUR, HAUTEUR, 4), key=abs)
     proche = next((d for d in descentes if _posees(apres, points, d, 0.95, 30)), None)
     if proche is None:
@@ -101,6 +99,21 @@ def descente_entre(avant, apres):
     # La recherche tolère quelques pixels : garder le décalage où le plus de points tombent juste.
     return max(range(proche - 6, proche + 7), key=lambda d: (sum(
         0 <= y - d < HAUTEUR and apres[(y - d) * LARGEUR + x] < NOIR for x, y in points), -abs(d)))
+
+
+def petite_descente(avant, apres, maximum):
+    """Comme descente_entre, pour une descente de 0 à `maximum` : les compare toutes. Dans le doute, la plus grande."""
+    points = _echantillon(avant)
+    juste = lambda d: sum(y < d or apres[(y - d) * LARGEUR + x] < NOIR for x, y in points)
+    mieux = max(range(maximum, -1, -1), key=juste)
+    return mieux if len(points) >= 30 and juste(mieux) > 0.9 * len(points) else None
+
+
+def _echantillon(gris):
+    """Environ 400 points d'encre, hors de la barre d'outils et des boutons du haut."""
+    points = [(i % LARGEUR, i // LARGEUR) for i in range(COIN * LARGEUR, len(gris), 7)
+              if gris[i] < NOIR and LARGEUR_BARRE <= i % LARGEUR < LARGEUR - 2]
+    return points[::max(1, len(points) // 400)]
 
 
 def _posees(gris, points, descente, part, minimum):

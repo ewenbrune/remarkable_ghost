@@ -8,7 +8,7 @@ from .mise_en_page import couper
 
 LARGEURS, HAUTEUR_MAX = (690, 1254), 400    # la large tient dans la marge du haut ou du bas d'un livre
 GAUCHE, DROITE = 130, 1384                  # à droite de la barre d'outils
-HAUT, BAS = 120, 1860                       # sous les boutons du haut, que la tablette redessine
+HAUT, BAS = 120, 1860                       # sous les boutons du haut
 ECART = 40                                  # sous le dernier message
 BORD, MARGE = 4, 24
 TAILLES = [(40, 64, 4), (32, 52, 4), (26, 42, 3)]     # (hauteur des majuscules, interligne, épaisseur du trait)

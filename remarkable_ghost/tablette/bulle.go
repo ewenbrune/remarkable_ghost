@@ -23,7 +23,7 @@ import (
 const (
 	page          = 4096
 	marge         = 4 * page // une zone d'image dépasse un peu la taille demandée
-	dureeMax      = 3000     // ms : la boucle s'arrête toujours seule
+	dureeMax      = 5000     // ms : la boucle s'arrête toujours seule
 	processWritev = 377      // numéro de l'appel système process_vm_writev sur ARM
 )
 

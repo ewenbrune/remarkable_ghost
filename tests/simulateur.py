@@ -36,7 +36,7 @@ class TabletteSimulee:
         self.lasso, self.menu_gomme = True, False
         self.calques, self.actif = [bytearray(b"\xff") * (LARGEUR * HAUTEUR)], 0      # de haut en bas
         self.zoom, self.descente, self.sorties = False, 0, {}
-        self.apercu = False
+        self.descente_max = 10 * HAUTEUR
         self.surimpression, self.bulles_ratees = None, 0         # bulle affichée par-dessus la page
         self.masques, self.menu_calques, self.historique, self.encre = set(), False, [], 0
 
@@ -62,8 +62,6 @@ class TabletteSimulee:
         return cases[:len(noms)]
 
     def capturer(self):
-        if self.apercu:
-            return page_avec((108, 112), (264, 690))
         g, vide = bytearray(page_avec()), b"\xff" * LARGEUR
         for c in (c for k, c in enumerate(self.calques) if k not in self.masques):
             for i in range(0, len(g), LARGEUR):
@@ -79,7 +77,6 @@ class TabletteSimulee:
             self.carre(g, *self.place(barre.BOUTONS[self.bouton], self.bouton), 55)
             self.carre(g, *self.place(barre.CALQUES), 12)
             self.carre(g, *self.place(barre.ANNULER), 7)
-            self.carre(g, *bulle.APERCU, 12)
             if self.menu_calques:
                 self.carre(g, *self.place(barre.CALQUES), 55)
                 self.carre(g, *self.place(barre.CALQUES), 12, 255)
@@ -103,13 +100,12 @@ class TabletteSimulee:
         return bytes(g)
 
     @contextmanager
-    def recopie(self, programme, dessin, zone, duree):
+    def recopie(self, programme, dessin, zone):
         """Comme bulle._recopie ; les premières bulles peuvent rater un bout."""
         yield
         if self.bulles_ratees:
             self.bulles_ratees -= 1
             dessin = dessin._replace(gris=dessin.gris[:len(dessin.gris) // 2] + b"\xff" * (len(dessin.gris) // 2))
-        assert not self.apercu
         self.surimpression = dessin, zone
 
     def noirs_affiches(self, zone, adresse=None):
@@ -118,7 +114,7 @@ class TabletteSimulee:
 
     def toucher(self, images, delai=0):
         """Gestes des doigts : deux pour défiler ou zoomer, un sur l'étiquette pour revenir à 1.0x."""
-        doigt, trajets = 0, {}
+        doigt, trajets, self.surimpression = 0, {}, None         # la page sera redessinée
         for image in images:
             for k in range(0, len(image), 16):
                 genre, code, valeur = struct.unpack_from("<HHi", image, k + 8)
@@ -141,7 +137,7 @@ class TabletteSimulee:
 
     def defiler(self, distance):
         """Décale l'encre ; ce qui sort par le haut est gardé pour la remontée."""
-        distance = max(distance, -self.descente)
+        distance = min(max(distance, -self.descente), self.descente_max - self.descente)
         self.descente += distance
         for k, c in enumerate(self.calques):
             haut = self.sorties.get(k, b"") + bytes(c)
@@ -187,12 +183,7 @@ class TabletteSimulee:
     def geste(self, trait):
         (x, y), appui = trait[0], max(math.dist(trait[0], p) for p in trait) < 5
         pres = lambda case: max(abs(x - case[0]), abs(y - case[1])) < 50
-        if self.apercu:
-            assert appui and pres(bulle.RETOUR), "ouvrirait une autre page"
-            self.apercu = False
-        elif appui and self.ouverte and pres(bulle.APERCU):
-            self.apercu, self.surimpression = True, None
-        elif appui and pres(barre.CERCLE):
+        if appui and pres(barre.CERCLE):
             self.ouverte = not self.ouverte
         elif appui and self.ouverte and x < 112:
             if pres(self.place(barre.ANNULER)) and self.historique:

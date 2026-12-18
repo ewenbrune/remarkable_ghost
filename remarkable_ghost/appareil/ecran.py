@@ -58,8 +58,9 @@ def capturer() -> bytes:
 
 
 def adresse() -> int:
-    """Adresse du bloc de l'image, en-tête compris, vérifiée par une nouvelle capture."""
-    capturer()
+    """Adresse du bloc de l'image, en-tête compris, vérifiée en relisant cet en-tête."""
+    if _adresse is None or not _est_un_ecran(_taille_bloc(memoire(_adresse, PAGE))):
+        capturer()                          # la cherche à nouveau
     return _adresse
 
 

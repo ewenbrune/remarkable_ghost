@@ -5,7 +5,7 @@ Zoomée ou réduite, la page porte une étiquette en haut au milieu (« 2.0x »)
 import time
 
 from ..geometrie import HAUTEUR, LARGEUR
-from ..image.encre import identiques
+from ..image.encre import identiques, petite_descente
 from . import doigts, ecran
 from .connexion import ErreurTablette
 
@@ -13,6 +13,8 @@ ETIQUETTE = (590, 0, 815, 115)              # zone à laisser libre quand la pag
 BOUTON = (660, 56)
 MAXIMUM = 1400                              # pixels par glissement, pour que les doigts restent à l'écran
 ECART = 900                                 # entre les doigts à la fin d'un zoom
+PETIT = 60                                  # glissement qui suffit à faire redessiner toute la page
+REPOS = 1                                   # seconde ; sans elle, le glissement de retour se perd parfois
 INDICATEURS = 2.8                           # secondes avant que la barre de défilement disparaisse
 
 _HAUTEURS_SOMBRES, _HAUTEURS_CLAIRES = (37, 45, 51, 59, 67), (32, 41, 48, 63)
@@ -34,6 +36,27 @@ def defiler(distance) -> None:
         depart, arrivee = (HAUTEUR + pas) / 2, (HAUTEUR - pas) / 2
         _geste([((x, depart), (x, arrivee)) for x in (560, 840)])
         distance -= pas
+
+
+def glisser(distance) -> None:
+    """Petit défilement rapide et exact, sans attendre que la barre de défilement disparaisse."""
+    trajets = [((x, 1000), (x, 1000 - distance)) for x in (502, 902)]
+    doigts.envoyer(doigts.images_geste(trajets, 0.35, 0.1))
+    time.sleep(0.3)
+
+
+def ecarter(page) -> int:
+    """Déplace un peu la page, dont `page` est une capture ; renvoie le glissement qui la remettra en place."""
+    glisser(PETIT)
+    fait = petite_descente(page, ecran.capturer(), PETIT)
+    time.sleep(REPOS)
+    if fait is None:                        # pas assez d'encre pour mesurer
+        return -PETIT
+    if fait >= PETIT // 2:
+        return -fait
+    glisser(-PETIT)                         # elle a buté en bas : passer par l'autre côté
+    time.sleep(REPOS)
+    return PETIT - fait
 
 
 def zoomer(facteur, centre) -> None:

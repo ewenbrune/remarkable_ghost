@@ -372,11 +372,18 @@ class BulleParDessus(unittest.TestCase):
         d.montrer_bulle("Ici !", centre=[690, 930])
         self.assertEqual(t.surimpression[1][2:], (1384, 1860))     # ramenée dans l'écran
 
-    def test_sort_de_l_apercu_meme_apres_une_erreur(self):
+    def test_laisse_la_page_ou_elle_etait(self):
         t, d = brancher(self)
-        with patch.object(bulle, "_recopie", side_effect=ErreurTablette("panne")), self.assertRaises(ErreurTablette):
-            d.montrer_bulle("Bonjour !")
-        self.assertFalse(t.apercu or t.ouverte or d.bulle)
+        t.carre(t.page, 400, 1000, 30)
+        d.deplacer_vue("descendre", 100)
+        descente, d.ecoute.bas = t.descente, 830
+        for reste in (500, 45, 20, 0):      # la page peut buter en bas
+            with self.subTest(reste=reste):
+                t.descente_max = descente + reste
+                d.montrer_bulle("Bonjour !")
+                self.assertEqual((t.descente, d.ecoute.bas), (descente, 830))
+                d.ranger_bulle()
+                self.assertEqual((t.descente, t.surimpression), (descente, None))
 
     def test_n_efface_rien_si_l_utilisateur_a_tourne_la_page(self):
         t, d = brancher(self)
